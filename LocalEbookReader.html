@@ -38,6 +38,18 @@
             <option value="last-read">Last Read</option>
           </select>
         </div>
+        <div id="title-search">
+          <button id="title-search-btn" class="filter-btn" type="button"
+                  title="Search by title" aria-label="Search by title"
+                  aria-expanded="false">🔍</button>
+          <div id="title-search-box">
+            <input type="text" id="title-search-input"
+                   placeholder="Search title..." aria-label="Search books by title">
+            <button id="title-search-clear" type="button"
+                    title="Clear search" aria-label="Clear search"
+                    style="display: none;">×</button>
+          </div>
+        </div>
       </div>
       <div id="app-menu" class="filter-dropdown">
         <button id="app-menu-btn" class="filter-btn">⋮</button>
@@ -69,7 +81,7 @@
       <div style="display: inline; position: absolute;
                   font-size: 8pt;
                   right: 2px; top: 0; opacity: 0.3"
-           id="dateStamp">20261028.0438</div>
+           id="dateStamp">20261208.2330</div>
       </div>
     <div id="book-grid">
       <div id="infinite-scroll-trigger"></div>

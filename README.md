@@ -54,9 +54,12 @@ the browser's IndexedDB.
         *   **Unread**: A newly added book.
         *   **Reading**: A book you have started reading.
         *   **Finished**: A book you have read to the end.
-    *   **Filtering and Sorting**:
+    *   **Filtering, Searching, and Sorting**:
         *   Filter your library by any combination of states (e.g.,
           only "Reading" and "Finished" books) or by tags.
+        *   Narrow the library ad-hoc with the `🔍` title search (or
+          press `/` in the library view) to show books whose titles
+          partially match a case-insensitive string.
         *   Sort books by title (with version-aware sorting for series)
           or by the last time they were read.
     *   **Tagging System**:
@@ -186,9 +189,9 @@ the browser's IndexedDB.
     grid.
 4.  **Read a Book**: Click on a book's tile. It will open to your last
     read position.
-5.  **Manage Books**: Use the filter and sort controls in the top pane
-    to organize your library. Use the hamburger menu on a book tile to
-    delete it or change its state.
+5.  **Manage Books**: Use the filter, `🔍` title search, and sort
+    controls in the top pane to organize your library. Use the hamburger
+    menu on a book tile to delete it or change its state.
 6.  **Navigate**:
     *   **Keyboard**: Use the `ArrowLeft` and `ArrowRight` keys.
     *   **Touch/Mouse**: Click/tap the `‹` and `›` buttons on the screen

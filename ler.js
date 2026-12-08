@@ -54,6 +54,9 @@ let coverObserver = new IntersectionObserver((entries, observer) => {
 let currentBookOffset = 0;
 const BOOKS_PER_PAGE = 20;
 let isLoadingBooks = false;
+let currentDisplayBooksTaskId = 0;
+let titleSearchDebounceTimer = null;
+let isComposingTitleSearch = false;
 let currentSliderInputHandler = null;
 
 let rubyMRUCache = new Map();
@@ -925,10 +928,95 @@ window.addEventListener('load', async () => {
     appMenuOptions.classList.toggle('show');
   });
 
+  // --- Title Search Logic ---
+  const titleSearchContainer = document.getElementById('title-search');
+  const titleSearchInput = document.getElementById('title-search-input');
+  addCallback('title-search-btn', 'click', () => {
+    if (titleSearchContainer.classList.contains('open')) {
+      closeTitleSearch();
+    } else {
+      openTitleSearch();
+    }
+  });
+
+  titleSearchInput.addEventListener('compositionstart', () => {
+    isComposingTitleSearch = true;
+  });
+
+  titleSearchInput.addEventListener('compositionend', () => {
+    isComposingTitleSearch = false;
+    updateTitleSearchUI();
+    triggerTitleSearchRefresh(true);
+  });
+
+  titleSearchInput.addEventListener('input', (event) => {
+    updateTitleSearchUI();
+    if (isComposingTitleSearch || event.isComposing) {
+      return;
+    }
+    triggerTitleSearchRefresh(titleSearchInput.value.trim() === '');
+  });
+
+  titleSearchInput.addEventListener('keydown', (event) => {
+    if (isComposingTitleSearch || event.isComposing) {
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      const needsRefresh = titleSearchInput.value.trim().length > 0 || Boolean(titleSearchDebounceTimer);
+      titleSearchInput.value = '';
+      updateTitleSearchUI();
+      closeTitleSearch();
+      titleSearchInput.blur();
+      if (needsRefresh) {
+        triggerTitleSearchRefresh(true);
+      }
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      triggerTitleSearchRefresh(true);
+      titleSearchInput.blur();
+    }
+  });
+
+  addCallback('title-search-clear', 'click', () => {
+    const needsRefresh = titleSearchInput.value.trim().length > 0 || Boolean(titleSearchDebounceTimer);
+    titleSearchInput.value = '';
+    updateTitleSearchUI();
+    titleSearchInput.focus();
+    if (needsRefresh) {
+      triggerTitleSearchRefresh(true);
+    }
+  });
+
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
+    if (isSelectionModeActive ||
+        elementStyle('reader-view').display !== 'none' ||
+        elementStyle('tag-editor-overlay').display !== 'none') {
+      return;
+    }
+    const targetTag = event.target && event.target.tagName;
+    if (targetTag === 'INPUT' || targetTag === 'TEXTAREA' || targetTag === 'SELECT' ||
+        (event.target && event.target.isContentEditable)) {
+      return;
+    }
+    event.preventDefault();
+    openTitleSearch();
+  });
+
   // --- Consolidated Click Handler to Close Menus ---
   window.addEventListener('click', (event) => {
     const isFilterBtn = event.target.closest('.filter-btn');
     const isInsideFilterOptions = event.target.closest('.filter-options');
+    const isInsideTitleSearch = event.target.closest('#title-search');
+
+    if (!isInsideTitleSearch &&
+        titleSearchContainer.classList.contains('open') &&
+        titleSearchInput.value.trim() === '') {
+      closeTitleSearch();
+    }
 
     if (!isFilterBtn && !isInsideFilterOptions) {
       if (stateFilterOptions.classList.contains('show')) {
@@ -1054,6 +1142,86 @@ function restoreSortBy() {
   if (savedSortBy && sortBySelect &&
       [...sortBySelect.options].some(opt => opt.value === savedSortBy)) {
     sortBySelect.value = savedSortBy;
+  }
+}
+
+function normalizeSearchText(text) {
+  return (text || '').normalize('NFKC').toLowerCase();
+}
+
+function getTitleSearchQuery() {
+  const input = document.getElementById('title-search-input');
+  if (!input) return '';
+  return normalizeSearchText(input.value).trim();
+}
+
+function updateTitleSearchUI() {
+  const searchInput = document.getElementById('title-search-input');
+  const searchBtn = document.getElementById('title-search-btn');
+  const clearBtn = document.getElementById('title-search-clear');
+  if (!searchInput || !searchBtn || !clearBtn) return;
+
+  const rawValue = searchInput.value;
+  const trimmedValue = rawValue.trim();
+  clearBtn.style.display = rawValue.length > 0 ? 'inline-block' : 'none';
+  searchBtn.classList.toggle('active', trimmedValue.length > 0);
+  searchBtn.title = trimmedValue.length > 0
+    ? `Searching: "${trimmedValue}"`
+    : 'Search by title';
+}
+
+function openTitleSearch() {
+  const searchContainer = document.getElementById('title-search');
+  const searchBtn = document.getElementById('title-search-btn');
+  const searchInput = document.getElementById('title-search-input');
+  if (!searchContainer || !searchBtn || !searchInput) return;
+
+  ['state-filter-options', 'tag-filter-options', 'app-menu-options'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.remove('show');
+  });
+
+  searchContainer.classList.add('open');
+  searchBtn.setAttribute('aria-expanded', 'true');
+  searchInput.focus();
+  if (searchInput.value.length > 0) {
+    searchInput.select();
+  }
+}
+
+function closeTitleSearch() {
+  const searchContainer = document.getElementById('title-search');
+  const searchBtn = document.getElementById('title-search-btn');
+  const searchInput = document.getElementById('title-search-input');
+  if (!searchContainer || !searchBtn || !searchInput) return;
+
+  if (searchInput.value.trim() === '' && searchInput.value !== '') {
+    searchInput.value = '';
+    updateTitleSearchUI();
+  }
+  searchContainer.classList.remove('open');
+  searchBtn.setAttribute('aria-expanded', 'false');
+}
+
+function triggerTitleSearchRefresh(immediate = false) {
+  if (titleSearchDebounceTimer) {
+    clearTimeout(titleSearchDebounceTimer);
+    titleSearchDebounceTimer = null;
+  }
+  const runRefresh = () => {
+    const bookGrid = document.getElementById('book-grid');
+    if (bookGrid) {
+      bookGrid.scrollTop = 0;
+    }
+    displayBooks();
+  };
+  if (immediate) {
+    runRefresh();
+  } else {
+    titleSearchDebounceTimer = setTimeout(() => {
+      titleSearchDebounceTimer = null;
+      runRefresh();
+    }, 150);
   }
 }
 
@@ -3062,6 +3230,7 @@ function updateBookState(bookId, state, shouldRefresh = true) {
 
 function displayBooks(append = false) {
   return new Promise((resolve, reject) => {
+    const taskId = append ? currentDisplayBooksTaskId : ++currentDisplayBooksTaskId;
     const bookGrid = document.getElementById('book-grid');
     const trigger = document.getElementById('infinite-scroll-trigger');
 
@@ -3084,12 +3253,20 @@ function displayBooks(append = false) {
     const request = store.getAll();
 
     request.onsuccess = async () => {
+      if (taskId !== currentDisplayBooksTaskId) {
+        resolve();
+        return;
+      }
       const books = request.result;
       const metadataTransaction = db.transaction([STORE_METADATA_NAME], 'readonly');
       const metadataStore = metadataTransaction.objectStore(STORE_METADATA_NAME);
       const metadataRequest = metadataStore.getAll();
 
       metadataRequest.onsuccess = async () => {
+        if (taskId !== currentDisplayBooksTaskId) {
+          resolve();
+          return;
+        }
         const metadataResults = metadataRequest.result;
         const metadataMap = new Map(metadataResults.map(m => [m.bookId, m]));
 
@@ -3123,6 +3300,14 @@ function displayBooks(append = false) {
           }
         }
 
+        if (taskId !== currentDisplayBooksTaskId) {
+          resolve();
+          return;
+        }
+
+        // --- Title Search Filtering ---
+        const searchQuery = getTitleSearchQuery();
+
         const filteredBooks = books.filter(book => {
           const meta = metadataMap.get(book.id);
           // State filter check
@@ -3131,6 +3316,10 @@ function displayBooks(append = false) {
           }
           // Tag filter check
           if (booksMatchingTags && !booksMatchingTags.has(book.id)) {
+            return false;
+          }
+          // Title search filter check
+          if (searchQuery && !normalizeSearchText(book.name).includes(searchQuery)) {
             return false;
           }
           return true;
@@ -3153,7 +3342,7 @@ function displayBooks(append = false) {
         const booksToDisplay =
               filteredBooks.slice(currentBookOffset, currentBookOffset + BOOKS_PER_PAGE);
 
-        if (booksToDisplay.length < BOOKS_PER_PAGE) {
+        if (currentBookOffset + booksToDisplay.length >= filteredBooks.length) {
           trigger.style.display = 'none';
         } else {
           trigger.style.display = 'block';
@@ -3369,11 +3558,21 @@ function displayBooks(append = false) {
         isLoadingBooks = false;
         resolve();
       };
+
+      metadataRequest.onerror = (event) => {
+        console.error('Error fetching metadata:', event.target.errorCode);
+        if (taskId === currentDisplayBooksTaskId) {
+          isLoadingBooks = false;
+        }
+        reject(event.target.errorCode);
+      };
     };
 
     request.onerror = (event) => {
       console.error('Error fetching books:', event.target.errorCode);
-      isLoadingBooks = false;
+      if (taskId === currentDisplayBooksTaskId) {
+        isLoadingBooks = false;
+      }
       reject(event.target.errorCode);
     };
   });

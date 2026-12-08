@@ -130,6 +130,39 @@ body.dark-mode {
   background-color: #444;
 }
 
+.dark-mode #title-search-btn.active {
+  border-color: #00aaff;
+  background-color: #1a3a52;
+}
+
+.dark-mode #title-search-btn.active:hover {
+  background-color: #245070;
+}
+
+.dark-mode #title-search-input {
+  background-color: #222;
+  border-color: #555;
+  color: #fff;
+}
+
+.dark-mode #title-search-input::placeholder {
+  color: #999;
+}
+
+.dark-mode #title-search-input:focus {
+  border-color: #00aaff;
+  box-shadow: 0 0 0 0.2rem rgba(0, 170, 255, 0.25);
+}
+
+.dark-mode #title-search-clear {
+  color: #aaa;
+}
+
+.dark-mode #title-search-clear:hover {
+  color: #fff;
+  background-color: #444;
+}
+
 .dark-mode #app-menu-options a {
   color: #fff;
 }

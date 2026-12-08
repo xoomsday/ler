@@ -62,10 +62,17 @@ h1 {
   gap: 1em;
 }
 
+#open-file-button {
+  flex-shrink: 0;
+}
+
 #library-controls {
   display: flex;
   align-items: center;
-  gap: 1em;
+  flex-wrap: wrap;
+  gap: 0.5em 1em;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .filter-dropdown {
@@ -79,6 +86,10 @@ h1 {
   padding: 0.5em 1em;
   border-radius: 3px;
   cursor: pointer;
+}
+
+.filter-btn:hover {
+  background-color: #ddd;
 }
 
 .filter-options {
@@ -120,6 +131,7 @@ h1 {
 
 #app-menu {
   margin-left: auto;
+  flex-shrink: 0;
 }
 
 #app-menu-options {
@@ -169,6 +181,95 @@ h1 {
 
 #sorting {
   margin-left: 1em;
+  white-space: nowrap;
+}
+
+#title-search {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  min-width: 0;
+  max-width: 100%;
+}
+
+#title-search-btn {
+  flex-shrink: 0;
+}
+
+#title-search-btn.active {
+  border-color: #007bff;
+  background-color: #e7f1ff;
+}
+
+#title-search-btn.active:hover {
+  background-color: #d0e5ff;
+}
+
+#title-search-box {
+  display: none;
+  position: relative;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+#title-search.open #title-search-box {
+  display: flex;
+}
+
+#title-search-input {
+  width: 180px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0.5em 1.8em 0.5em 0.6em;
+  border: 1px solid #ccc;
+  border-radius: 3px;
+  background-color: #fff;
+  color: #000;
+}
+
+#title-search-input:focus {
+  outline: none;
+  border-color: #007bff;
+  box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25);
+}
+
+#title-search-clear {
+  position: absolute;
+  right: 0.25em;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: #666;
+  cursor: pointer;
+  font-size: 1.1em;
+  line-height: 1;
+  padding: 0.15em 0.35em;
+  border-radius: 50%;
+}
+
+#title-search-clear:hover {
+  color: #000;
+  background-color: #e0e0e0;
+}
+
+@media (max-width: 600px) {
+  #sorting {
+    margin-left: 0;
+  }
+
+  #title-search.open {
+    flex-basis: 100%;
+  }
+
+  #title-search.open #title-search-box {
+    flex: 1 1 auto;
+  }
+
+  #title-search.open #title-search-input {
+    width: 100%;
+  }
 }
 
 #filters label {
