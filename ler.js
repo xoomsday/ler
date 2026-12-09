@@ -1910,6 +1910,26 @@ function toggleBookmarksOverlay() {
   toggleOverlay('bookmarks');
 }
 
+function compareBookmarks(a, b, isCbz) {
+  if (isCbz) {
+    const pageA = parseInt(a.cfi, 10);
+    const pageB = parseInt(b.cfi, 10);
+    if (!Number.isNaN(pageA) && !Number.isNaN(pageB) && pageA !== pageB) {
+      return pageA - pageB;
+    }
+  } else if (currentRendition && currentRendition.epubcfi) {
+    try {
+      const cmp = currentRendition.epubcfi.compare(a.cfi, b.cfi);
+      if (cmp !== 0) {
+        return cmp;
+      }
+    } catch (e) {
+      console.warn('Could not compare bookmark CFIs:', e);
+    }
+  }
+  return a.created - b.created;
+}
+
 async function generateBookmarksList() {
   revokeBookmarkThumbUrls();
   const tocOverlay = document.getElementById('toc-overlay');
@@ -1934,7 +1954,7 @@ async function generateBookmarksList() {
     const isCbz = currentBookType === 'cbz';
 
     const ul = document.createElement('ul');
-    bookBookmarks.sort((a, b) => a.created - b.created).forEach((bookmark) => {
+    bookBookmarks.sort((a, b) => compareBookmarks(a, b, isCbz)).forEach((bookmark) => {
       const li = document.createElement('li');
 
       const a = document.createElement('a');
