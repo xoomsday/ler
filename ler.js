@@ -1,9 +1,10 @@
 // LER javascript
 
 const DB_NAME = 'ler-books';
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 const STORE_BOOKS_NAME = 'epubs';
 const STORE_METADATA_NAME = 'metadata';
+const STORE_COVERS_NAME = 'covers';
 const STORE_BOOKMARKS_NAME = 'bookmarks';
 const STORE_TAGS_NAME = 'tags';
 const STORE_BOOK_TAGS_NAME = 'book_tags';
@@ -42,15 +43,20 @@ let ttsPitch = 1.0;
 let isSelectionModeActive = false;
 let selectedBookIds = new Set();
 let forceSimpleNext = true;
+let activeCoverObjectUrls = [];
 let coverObserver = new IntersectionObserver((entries, observer) => {
   entries.forEach(entry => {
     if (entry.isIntersecting) {
-      const img = entry.target;
-      img.src = img.dataset.src;
-      img.classList.remove('lazy');
-      observer.unobserve(img);
+      const cover = entry.target;
+      observer.unobserve(cover);
+      const bookId = parseInt(cover.dataset.bookId, 10);
+      if (!Number.isNaN(bookId)) {
+        loadCoverForTile(bookId, cover);
+      }
     }
   });
+}, {
+  rootMargin: '200px 0px'
 });
 let currentBookOffset = 0;
 const BOOKS_PER_PAGE = 20;
@@ -634,6 +640,11 @@ function initDB() {
             cursor.continue();
           }
         };
+      }
+      if (event.oldVersion < 6) {
+        if (!db.objectStoreNames.contains(STORE_COVERS_NAME)) {
+          db.createObjectStore(STORE_COVERS_NAME, { keyPath: 'bookId' });
+        }
       }
     };
 
@@ -2488,13 +2499,14 @@ function storeBook(file) {
         URL.revokeObjectURL(coverUrl); // Clean up blob URL
       }
 
-      const book = { name, data, coverImage, type: 'epub' };
+      const book = { name, data, type: 'epub' };
       const contentHash = await calculateSha256Hash(data);
 
       const transaction =
-            db.transaction([STORE_BOOKS_NAME, STORE_METADATA_NAME], 'readwrite');
+            db.transaction([STORE_BOOKS_NAME, STORE_METADATA_NAME, STORE_COVERS_NAME], 'readwrite');
       const booksStore = transaction.objectStore(STORE_BOOKS_NAME);
       const metadataStore = transaction.objectStore(STORE_METADATA_NAME);
+      const coversStore = transaction.objectStore(STORE_COVERS_NAME);
 
       const request = booksStore.add(book);
 
@@ -2502,6 +2514,7 @@ function storeBook(file) {
         const bookId = event.target.result;
         const metadata = { bookId: bookId, state: 'unread', progress: 0, contentHash: contentHash, name: book.name, type: book.type };
         metadataStore.add(metadata);
+        coversStore.put({ bookId: bookId, coverImage: coverImage });
       };
 
       transaction.oncomplete = () => {
@@ -2538,13 +2551,14 @@ async function storeComicBook(file) {
         coverImage = await resizeImageBlob(blob);
       }
 
-      const book = { name, data, coverImage, type: 'cbz' };
+      const book = { name, data, type: 'cbz' };
       const contentHash = await calculateSha256Hash(book.data);
 
       const transaction =
-            db.transaction([STORE_BOOKS_NAME, STORE_METADATA_NAME], 'readwrite');
+            db.transaction([STORE_BOOKS_NAME, STORE_METADATA_NAME, STORE_COVERS_NAME], 'readwrite');
       const booksStore = transaction.objectStore(STORE_BOOKS_NAME);
       const metadataStore = transaction.objectStore(STORE_METADATA_NAME);
+      const coversStore = transaction.objectStore(STORE_COVERS_NAME);
 
       const request = booksStore.add(book);
 
@@ -2552,6 +2566,7 @@ async function storeComicBook(file) {
         const bookId = event.target.result;
         const metadata = { bookId: bookId, state: 'unread', progress: 0, contentHash: contentHash, name: book.name, type: book.type };
         metadataStore.add(metadata);
+        coversStore.put({ bookId: bookId, coverImage: coverImage });
       };
 
       transaction.oncomplete = () => {
@@ -2612,17 +2627,17 @@ async function resizeImageBlob(blob, maxWidth = 400, maxHeight = 400) {
 }
 
 function deleteBook(bookId, shouldRefresh = true) {
-  const bookTx = db.transaction([STORE_BOOKS_NAME], 'readwrite');
-  bookTx.objectStore(STORE_BOOKS_NAME).delete(bookId);
+  const transaction = db.transaction(
+    [STORE_BOOKS_NAME, STORE_METADATA_NAME, STORE_COVERS_NAME,
+     STORE_BOOKMARKS_NAME, STORE_BOOK_TAGS_NAME],
+    'readwrite'
+  );
+  transaction.objectStore(STORE_BOOKS_NAME).delete(bookId);
+  transaction.objectStore(STORE_METADATA_NAME).delete(bookId);
+  transaction.objectStore(STORE_COVERS_NAME).delete(bookId);
 
-  const metaTx = db.transaction([STORE_METADATA_NAME], 'readwrite');
-  metaTx.objectStore(STORE_METADATA_NAME).delete(bookId);
-
-  const bookmarkTx = db.transaction([STORE_BOOKMARKS_NAME], 'readwrite');
-  const bookmarkStore = bookmarkTx.objectStore(STORE_BOOKMARKS_NAME);
-  const bookmarkIndex = bookmarkStore.index('by_bookId');
-  const bookmarkRequest = bookmarkIndex.openCursor(IDBKeyRange.only(bookId));
-  bookmarkRequest.onsuccess = (event) => {
+  const bookmarkIndex = transaction.objectStore(STORE_BOOKMARKS_NAME).index('by_bookId');
+  bookmarkIndex.openCursor(IDBKeyRange.only(bookId)).onsuccess = (event) => {
     const cursor = event.target.result;
     if (cursor) {
       cursor.delete();
@@ -2630,14 +2645,23 @@ function deleteBook(bookId, shouldRefresh = true) {
     }
   };
 
-  bookmarkTx.oncomplete = () => {
-    console.log(`Bookmarks for book ${bookId} deleted.`);
+  const bookTagIndex = transaction.objectStore(STORE_BOOK_TAGS_NAME).index('by_bookId');
+  bookTagIndex.openCursor(IDBKeyRange.only(bookId)).onsuccess = (event) => {
+    const cursor = event.target.result;
+    if (cursor) {
+      cursor.delete();
+      cursor.continue();
+    }
+  };
+
+  transaction.oncomplete = () => {
+    console.log(`Book ${bookId} and associated records deleted.`);
     if (shouldRefresh) {
       displayBooks();
     }
   };
-  bookmarkTx.onerror = (event) => {
-    console.error('Error deleting bookmarks:', event.target.error);
+  transaction.onerror = (event) => {
+    console.error('Error deleting book:', event.target.error);
   };
 }
 
@@ -3300,6 +3324,89 @@ function updateBookState(bookId, state, shouldRefresh = true) {
 
 
 
+function revokeActiveCoverUrls() {
+  activeCoverObjectUrls.forEach(url => URL.revokeObjectURL(url));
+  activeCoverObjectUrls = [];
+}
+
+function renderCoverIntoElement(coverElement, coverBlob) {
+  if (!coverElement || !coverElement.isConnected) return;
+  if (coverElement.querySelector('img, .no-cover-placeholder')) return;
+
+  if (coverBlob instanceof Blob) {
+    const imageUrl = URL.createObjectURL(coverBlob);
+    activeCoverObjectUrls.push(imageUrl);
+    const img = document.createElement('img');
+    img.src = imageUrl;
+    coverElement.appendChild(img);
+  } else {
+    const placeholder = document.createElement('span');
+    placeholder.className = 'no-cover-placeholder';
+    placeholder.textContent = 'No cover';
+    coverElement.appendChild(placeholder);
+  }
+}
+
+async function extractCoverBlobFromBook(book) {
+  if (!book) return null;
+  if (book.coverImage instanceof Blob) {
+    return book.coverImage;
+  }
+  if (!book.data) return null;
+
+  if (book.type === 'cbz') {
+    const zip = await JSZip.loadAsync(book.data);
+    const imageFiles = Object.values(zip.files).filter(file =>
+      !file.dir && /\.(jpe?g|png|gif|webp)$/i.test(file.name)
+    ).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    if (imageFiles.length > 0) {
+      const blob = await imageFiles[0].async('blob');
+      return await resizeImageBlob(blob);
+    }
+    return null;
+  }
+
+  const bookInstance = ePub(book.data);
+  const url = await bookInstance.coverUrl();
+  if (!url) return null;
+  try {
+    const response = await fetch(url);
+    const originalBlob = await response.blob();
+    return await resizeImageBlob(originalBlob);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function loadCoverForTile(bookId, coverElement) {
+  try {
+    const coverRecord = await getFromDB(STORE_COVERS_NAME, bookId);
+    if (coverRecord !== undefined) {
+      renderCoverIntoElement(coverElement, coverRecord.coverImage);
+      return;
+    }
+
+    // One-time backfill for pre-v6 books not yet stored in STORE_COVERS_NAME
+    const book = await getFromDB(STORE_BOOKS_NAME, bookId);
+    if (!book) {
+      renderCoverIntoElement(coverElement, null);
+      return;
+    }
+
+    const coverBlob = await extractCoverBlobFromBook(book);
+    try {
+      const writeTx = db.transaction([STORE_COVERS_NAME], 'readwrite');
+      writeTx.objectStore(STORE_COVERS_NAME).put({ bookId, coverImage: coverBlob });
+    } catch (e) {
+      console.warn(`Could not cache cover for book ${bookId}:`, e);
+    }
+    renderCoverIntoElement(coverElement, coverBlob);
+  } catch (e) {
+    console.error(`Error loading cover for book ${bookId}:`, e);
+    renderCoverIntoElement(coverElement, null);
+  }
+}
+
 function displayBooks(append = false) {
   return new Promise((resolve, reject) => {
     const taskId = append ? currentDisplayBooksTaskId : ++currentDisplayBooksTaskId;
@@ -3308,6 +3415,8 @@ function displayBooks(append = false) {
 
     if (!append) {
       currentBookOffset = 0;
+      coverObserver.disconnect();
+      revokeActiveCoverUrls();
       // Clear all children except the trigger
       const children = Array.from(bookGrid.children);
       children.forEach(child => {
@@ -3318,360 +3427,299 @@ function displayBooks(append = false) {
     }
     isLoadingBooks = true;
 
-    const transaction =
-          db.transaction([STORE_BOOKS_NAME, STORE_METADATA_NAME, STORE_BOOK_TAGS_NAME],
-                         'readonly');
-    const store = transaction.objectStore(STORE_BOOKS_NAME);
-    const request = store.getAll();
+    const metadataTransaction = db.transaction([STORE_METADATA_NAME], 'readonly');
+    const metadataStore = metadataTransaction.objectStore(STORE_METADATA_NAME);
+    const metadataRequest = metadataStore.getAll();
 
-    request.onsuccess = async () => {
+    metadataRequest.onsuccess = async () => {
       if (taskId !== currentDisplayBooksTaskId) {
         resolve();
         return;
       }
-      const books = request.result;
-      const metadataTransaction = db.transaction([STORE_METADATA_NAME], 'readonly');
-      const metadataStore = metadataTransaction.objectStore(STORE_METADATA_NAME);
-      const metadataRequest = metadataStore.getAll();
+      const allMetadata = metadataRequest.result || [];
 
-      metadataRequest.onsuccess = async () => {
-        if (taskId !== currentDisplayBooksTaskId) {
-          resolve();
-          return;
-        }
-        const metadataResults = metadataRequest.result;
-        const metadataMap = new Map(metadataResults.map(m => [m.bookId, m]));
+      // --- State Filtering ---
+      const filterStateCheckboxes =
+            document.querySelectorAll('#state-filter-options input[name="state"]');
+      const activeStateFilters = [...filterStateCheckboxes]
+            .filter(cb => cb.checked).map(cb => cb.value);
 
-        // --- State Filtering ---
-        const filterStateCheckboxes =
-              document.querySelectorAll('#state-filter-options input[name="state"]');
-        const activeStateFilters = [...filterStateCheckboxes]
-              .filter(cb => cb.checked).map(cb => cb.value);
+      // --- Tag Filtering ---
+      const checkedTagCheckboxes = [
+        ...document.querySelectorAll('#tag-filter-options input[name="tag"]:checked')
+      ];
+      const includeUntagged = checkedTagCheckboxes.some(
+        cb => cb.value === UNTAGGED_TAG_FILTER
+      );
+      const activeTagIds = checkedTagCheckboxes
+        .filter(cb => cb.value !== UNTAGGED_TAG_FILTER)
+        .map(cb => parseInt(cb.value, 10))
+        .filter(id => !Number.isNaN(id));
 
-        // --- Tag Filtering ---
-        const checkedTagCheckboxes = [
-          ...document.querySelectorAll('#tag-filter-options input[name="tag"]:checked')
-        ];
-        const includeUntagged = checkedTagCheckboxes.some(
-          cb => cb.value === UNTAGGED_TAG_FILTER
-        );
-        const activeTagIds = checkedTagCheckboxes
-          .filter(cb => cb.value !== UNTAGGED_TAG_FILTER)
-          .map(cb => parseInt(cb.value, 10))
-          .filter(id => !Number.isNaN(id));
+      const hasTagFilter = includeUntagged || activeTagIds.length > 0;
+      let booksMatchingTags = null;
+      let taggedBookIds = null;
 
-        const hasTagFilter = includeUntagged || activeTagIds.length > 0;
-        let booksMatchingTags = null;
-        let taggedBookIds = null;
+      if (hasTagFilter) {
+        const bookTagsTx = db.transaction([STORE_BOOK_TAGS_NAME], 'readonly');
+        const bookTagsStore = bookTagsTx.objectStore(STORE_BOOK_TAGS_NAME);
 
-        if (hasTagFilter) {
-          const bookTagsTx = db.transaction([STORE_BOOK_TAGS_NAME], 'readonly');
-          const bookTagsStore = bookTagsTx.objectStore(STORE_BOOK_TAGS_NAME);
-
-          if (includeUntagged) {
-            const allBookTags = await new Promise(resolve => bookTagsStore
-                                                  .getAll().onsuccess =
-                                                  e => resolve(e.target.result));
-            taggedBookIds = new Set();
-            const activeTagIdSet = new Set(activeTagIds);
-            if (activeTagIdSet.size > 0) {
-              booksMatchingTags = new Set();
-            }
-            allBookTags.forEach(bookTag => {
-              taggedBookIds.add(bookTag.bookId);
-              if (booksMatchingTags && activeTagIdSet.has(bookTag.tagId)) {
-                booksMatchingTags.add(bookTag.bookId);
-              }
-            });
-          } else {
+        if (includeUntagged) {
+          const allBookTags = await new Promise(resolve => bookTagsStore
+                                                .getAll().onsuccess =
+                                                e => resolve(e.target.result));
+          taggedBookIds = new Set();
+          const activeTagIdSet = new Set(activeTagIds);
+          if (activeTagIdSet.size > 0) {
             booksMatchingTags = new Set();
-            for (const tagId of activeTagIds) {
-              const tagIndex = bookTagsStore.index('by_tagId');
-              const booksForTag =
-                    await new Promise(resolve => tagIndex
-                                      .getAll(tagId).onsuccess =
-                                      e => resolve(e.target.result));
-              booksForTag.forEach(bookTag => {
-                booksMatchingTags.add(bookTag.bookId);
-              });
+          }
+          allBookTags.forEach(bookTag => {
+            taggedBookIds.add(bookTag.bookId);
+            if (booksMatchingTags && activeTagIdSet.has(bookTag.tagId)) {
+              booksMatchingTags.add(bookTag.bookId);
             }
+          });
+        } else {
+          booksMatchingTags = new Set();
+          for (const tagId of activeTagIds) {
+            const tagIndex = bookTagsStore.index('by_tagId');
+            const booksForTag =
+                  await new Promise(resolve => tagIndex
+                                    .getAll(tagId).onsuccess =
+                                    e => resolve(e.target.result));
+            booksForTag.forEach(bookTag => {
+              booksMatchingTags.add(bookTag.bookId);
+            });
           }
         }
+      }
 
-        if (taskId !== currentDisplayBooksTaskId) {
-          resolve();
-          return;
+      if (taskId !== currentDisplayBooksTaskId) {
+        resolve();
+        return;
+      }
+
+      // --- Title Search Filtering ---
+      const searchQuery = getTitleSearchQuery();
+
+      const filteredBooks = allMetadata.filter(meta => {
+        // State filter check
+        if (!meta || !activeStateFilters.includes(meta.state)) {
+          return false;
         }
-
-        // --- Title Search Filtering ---
-        const searchQuery = getTitleSearchQuery();
-
-        const filteredBooks = books.filter(book => {
-          const meta = metadataMap.get(book.id);
-          // State filter check
-          if (!meta || !activeStateFilters.includes(meta.state)) {
+        // Tag filter check
+        if (hasTagFilter) {
+          const matchesSelectedTag = Boolean(booksMatchingTags && booksMatchingTags.has(meta.bookId));
+          const matchesUntagged = Boolean(includeUntagged && taggedBookIds && !taggedBookIds.has(meta.bookId));
+          if (!matchesSelectedTag && !matchesUntagged) {
             return false;
           }
-          // Tag filter check
-          if (hasTagFilter) {
-            const matchesSelectedTag = Boolean(booksMatchingTags && booksMatchingTags.has(book.id));
-            const matchesUntagged = Boolean(includeUntagged && taggedBookIds && !taggedBookIds.has(book.id));
-            if (!matchesSelectedTag && !matchesUntagged) {
-              return false;
-            }
-          }
-          // Title search filter check
-          if (searchQuery && !normalizeSearchText(book.name).includes(searchQuery)) {
-            return false;
-          }
-          return true;
+        }
+        // Title search filter check
+        if (searchQuery && !normalizeSearchText(meta.name).includes(searchQuery)) {
+          return false;
+        }
+        return true;
+      });
+
+      const sortBy = document.getElementById('sort-by').value;
+      if (sortBy === 'title') {
+        filteredBooks
+          .sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, { numeric: true }));
+      } else if (sortBy === 'last-read') {
+        filteredBooks.sort((a, b) => {
+          const timeA = a.lastReadTimestamp || 0;
+          const timeB = b.lastReadTimestamp || 0;
+          return timeB - timeA;
         });
+      }
 
-        const sortBy = document.getElementById('sort-by').value;
-        if (sortBy === 'title') {
-          filteredBooks
-            .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-        } else if (sortBy === 'last-read') {
-          filteredBooks.sort((a, b) => {
-            const metaA = metadataMap.get(a.id);
-            const metaB = metadataMap.get(b.id);
-            const timeA = metaA ? metaA.lastReadTimestamp || 0 : 0;
-            const timeB = metaB ? metaB.lastReadTimestamp || 0 : 0;
-            return timeB - timeA;
-          });
-        }
+      const booksToDisplay =
+            filteredBooks.slice(currentBookOffset, currentBookOffset + BOOKS_PER_PAGE);
 
-        const booksToDisplay =
-              filteredBooks.slice(currentBookOffset, currentBookOffset + BOOKS_PER_PAGE);
+      if (currentBookOffset + booksToDisplay.length >= filteredBooks.length) {
+        trigger.style.display = 'none';
+      } else {
+        trigger.style.display = 'block';
+      }
 
-        if (currentBookOffset + booksToDisplay.length >= filteredBooks.length) {
-          trigger.style.display = 'none';
-        } else {
-          trigger.style.display = 'block';
-        }
-
-        if (booksToDisplay.length === 0 && currentBookOffset === 0) {
-          bookGrid.insertBefore(document.createRange()
-                               .createContextualFragment('<p id="no-books-msg">No books match the current filters.</p>'),
-                               trigger);
-          isLoadingBooks = false;
-          resolve();
-          return;
-        } else {
-          const noBooksMsg = document.getElementById('no-books-msg');
-          if (noBooksMsg) noBooksMsg.remove();
-        }
-
-        booksToDisplay.forEach((book) => {
-          const tile = document.createElement('div');
-          tile.className = 'book-tile';
-          tile.dataset.bookId = book.id;
-
-          // --- Selection Logic ---
-          let pressTimer;
-
-          const startPress = (e) => {
-            if (isSelectionModeActive) return;
-            pressTimer = setTimeout(() => {
-              e.preventDefault();
-              enterSelectionMode();
-            }, 500); // 500ms for long press
-          };
-
-          const cancelPress = () => {
-            clearTimeout(pressTimer);
-          };
-
-          tile.addEventListener('mousedown', startPress);
-          tile.addEventListener('mouseup', cancelPress);
-          tile.addEventListener('mouseleave', cancelPress);
-          tile.addEventListener('touchstart', startPress);
-          tile.addEventListener('touchend', cancelPress);
-          tile.addEventListener('touchcancel', cancelPress);
-
-          tile.addEventListener('click', () => {
-            if (isSelectionModeActive) {
-              toggleSelection(book.id, tile);
-            } else {
-              openBook(book.id);
-            }
-          });
-
-          const selectionIndicator = document.createElement('div');
-          selectionIndicator.className = 'selection-indicator';
-          tile.appendChild(selectionIndicator);
-
-          const cover = document.createElement('div');
-          cover.className = 'book-cover';
-          tile.appendChild(cover);
-
-          const title = document.createElement('div');
-          title.className = 'book-title';
-          title.textContent = book.name;
-          tile.appendChild(title);
-
-          const progressBar = document.createElement('div');
-          progressBar.className = 'progress-bar';
-          const progress = document.createElement('div');
-          progress.className = 'progress';
-          progressBar.appendChild(progress);
-          cover.appendChild(progressBar);
-
-          const bookMeta = metadataMap.get(book.id);
-          if (bookMeta && bookMeta.progress) {
-            progress.style.width = `${bookMeta.progress * 100}%`;
-          }
-
-          if (bookMeta && bookMeta.state) {
-            const stateOverlay = document.createElement('div');
-            stateOverlay.className = 'state-overlay';
-            stateOverlay.textContent =
-              bookMeta.state.charAt(0).toUpperCase() + bookMeta.state.slice(1);
-            cover.appendChild(stateOverlay);
-          }
-
-          const menu = document.createElement('div');
-          menu.className = 'hamburger-menu';
-          menu.innerHTML = (`<div class="menu-dot"></div>` +
-                            `<div class="menu-dot"></div>` +
-                            `<div class="menu-dot"></div>`);
-          tile.appendChild(menu);
-
-          const menuContent = document.createElement('div');
-          menuContent.className = 'menu-content';
-          const deleteLink = document.createElement('a');
-          deleteLink.href = '#';
-          deleteLink.textContent = 'Delete';
-          menuContent.appendChild(deleteLink);
-
-          const downloadLink = document.createElement('a');
-          downloadLink.href = '#';
-          downloadLink.textContent = 'Download';
-          menuContent.appendChild(downloadLink);
-
-          if (book.type === 'cbz') {
-            const exportLink = document.createElement('a');
-            exportLink.href = '#';
-            exportLink.textContent = 'Export as EPub';
-            exportLink.addEventListener('click', (e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              exportAsEpub(book.id);
-              menuContent.classList.remove('show-menu');
-            });
-            menuContent.appendChild(exportLink);
-          }
-
-          const tagLink = document.createElement('a');
-          tagLink.href = '#';
-          tagLink.textContent = 'Edit Tags';
-          tagLink.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            openTagEditor(book.id, book.name);
-            menuContent.classList.remove('show-menu');
-          });
-          menuContent.appendChild(tagLink);
-
-          const resetMenu = document.createElement('div');
-          resetMenu.innerHTML = '<hr><span>Reset State:</span>';
-          menuContent.appendChild(resetMenu);
-
-          const states = ['unread', 'reading', 'finished'];
-          states.forEach(state => {
-            const link = document.createElement('a');
-            link.href = '#';
-            link.textContent = state.charAt(0).toUpperCase() + state.slice(1);
-            link.addEventListener('click', async (event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              await updateBookState(book.id, state);
-              menuContent.classList.remove('show-menu');
-            });
-            resetMenu.appendChild(link);
-          });
-
-          menu.appendChild(menuContent);
-
-          menu.addEventListener('click', (event) => {
-            event.stopPropagation();
-            menuContent.classList.toggle('show-menu');
-          });
-
-          deleteLink.addEventListener('click', (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            if (confirm(`Are you sure you want to delete "${book.name}"?`)) {
-              deleteBook(book.id);
-            }
-          });
-
-          downloadLink.addEventListener('click', (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            downloadBook(book.id);
-            menuContent.classList.remove('show-menu');
-          });
-
-          bookGrid.insertBefore(tile, trigger);
-
-          // Handle cover image display
-          if (book.coverImage instanceof Blob) {
-            const imageUrl = URL.createObjectURL(book.coverImage);
-            const img = document.createElement('img');
-            img.dataset.src = imageUrl;
-            img.classList.add('lazy');
-            cover.appendChild(img);
-            coverObserver.observe(img);
-          } else {
-            const bookInstance = ePub(book.data);
-            bookInstance.coverUrl().then(async (url) => {
-              if (url) {
-                const response = await fetch(url);
-                const originalBlob = await response.blob();
-                const blob = await resizeImageBlob(originalBlob);
-
-                // Save the blob back to the database
-                const readwriteTx = db.transaction([STORE_BOOKS_NAME], 'readwrite');
-                const store = readwriteTx.objectStore(STORE_BOOKS_NAME);
-                const getReq = store.get(book.id);
-                getReq.onsuccess = () => {
-                  const bookToUpdate = getReq.result;
-                  bookToUpdate.coverImage = blob;
-                  store.put(bookToUpdate);
-                };
-
-                const imageUrl = URL.createObjectURL(blob);
-                const img = document.createElement('img');
-                img.dataset.src = imageUrl;
-                img.classList.add('lazy');
-                cover.appendChild(img);
-                coverObserver.observe(img);
-              } else {
-                const placeholder = document.createElement('span');
-                placeholder.className = 'no-cover-placeholder';
-                placeholder.textContent = 'No cover';
-                cover.appendChild(placeholder);
-              }
-            });
-          }
-        });
-        currentBookOffset += booksToDisplay.length;
+      if (booksToDisplay.length === 0 && currentBookOffset === 0) {
+        bookGrid.insertBefore(document.createRange()
+                             .createContextualFragment('<p id="no-books-msg">No books match the current filters.</p>'),
+                             trigger);
         isLoadingBooks = false;
         resolve();
-      };
+        return;
+      } else {
+        const noBooksMsg = document.getElementById('no-books-msg');
+        if (noBooksMsg) noBooksMsg.remove();
+      }
 
-      metadataRequest.onerror = (event) => {
-        console.error('Error fetching metadata:', event.target.errorCode);
-        if (taskId === currentDisplayBooksTaskId) {
-          isLoadingBooks = false;
+      booksToDisplay.forEach((bookMeta) => {
+        const bookId = bookMeta.bookId;
+        const bookName = bookMeta.name || '';
+        const bookType = bookMeta.type || 'epub';
+
+        const tile = document.createElement('div');
+        tile.className = 'book-tile';
+        tile.dataset.bookId = bookId;
+
+        // --- Selection Logic ---
+        let pressTimer;
+
+        const startPress = (e) => {
+          if (isSelectionModeActive) return;
+          pressTimer = setTimeout(() => {
+            e.preventDefault();
+            enterSelectionMode();
+          }, 500); // 500ms for long press
+        };
+
+        const cancelPress = () => {
+          clearTimeout(pressTimer);
+        };
+
+        tile.addEventListener('mousedown', startPress);
+        tile.addEventListener('mouseup', cancelPress);
+        tile.addEventListener('mouseleave', cancelPress);
+        tile.addEventListener('touchstart', startPress);
+        tile.addEventListener('touchend', cancelPress);
+        tile.addEventListener('touchcancel', cancelPress);
+
+        tile.addEventListener('click', () => {
+          if (isSelectionModeActive) {
+            toggleSelection(bookId, tile);
+          } else {
+            openBook(bookId);
+          }
+        });
+
+        const selectionIndicator = document.createElement('div');
+        selectionIndicator.className = 'selection-indicator';
+        tile.appendChild(selectionIndicator);
+
+        const cover = document.createElement('div');
+        cover.className = 'book-cover';
+        cover.dataset.bookId = bookId;
+        tile.appendChild(cover);
+
+        const title = document.createElement('div');
+        title.className = 'book-title';
+        title.textContent = bookName;
+        tile.appendChild(title);
+
+        const progressBar = document.createElement('div');
+        progressBar.className = 'progress-bar';
+        const progress = document.createElement('div');
+        progress.className = 'progress';
+        progressBar.appendChild(progress);
+        cover.appendChild(progressBar);
+
+        if (bookMeta.progress) {
+          progress.style.width = `${bookMeta.progress * 100}%`;
         }
-        reject(event.target.errorCode);
-      };
+
+        if (bookMeta.state) {
+          const stateOverlay = document.createElement('div');
+          stateOverlay.className = 'state-overlay';
+          stateOverlay.textContent =
+            bookMeta.state.charAt(0).toUpperCase() + bookMeta.state.slice(1);
+          cover.appendChild(stateOverlay);
+        }
+
+        const menu = document.createElement('div');
+        menu.className = 'hamburger-menu';
+        menu.innerHTML = (`<div class="menu-dot"></div>` +
+                          `<div class="menu-dot"></div>` +
+                          `<div class="menu-dot"></div>`);
+        tile.appendChild(menu);
+
+        const menuContent = document.createElement('div');
+        menuContent.className = 'menu-content';
+        const deleteLink = document.createElement('a');
+        deleteLink.href = '#';
+        deleteLink.textContent = 'Delete';
+        menuContent.appendChild(deleteLink);
+
+        const downloadLink = document.createElement('a');
+        downloadLink.href = '#';
+        downloadLink.textContent = 'Download';
+        menuContent.appendChild(downloadLink);
+
+        if (bookType === 'cbz') {
+          const exportLink = document.createElement('a');
+          exportLink.href = '#';
+          exportLink.textContent = 'Export as EPub';
+          exportLink.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            exportAsEpub(bookId);
+            menuContent.classList.remove('show-menu');
+          });
+          menuContent.appendChild(exportLink);
+        }
+
+        const tagLink = document.createElement('a');
+        tagLink.href = '#';
+        tagLink.textContent = 'Edit Tags';
+        tagLink.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openTagEditor(bookId, bookName);
+          menuContent.classList.remove('show-menu');
+        });
+        menuContent.appendChild(tagLink);
+
+        const resetMenu = document.createElement('div');
+        resetMenu.innerHTML = '<hr><span>Reset State:</span>';
+        menuContent.appendChild(resetMenu);
+
+        const states = ['unread', 'reading', 'finished'];
+        states.forEach(state => {
+          const link = document.createElement('a');
+          link.href = '#';
+          link.textContent = state.charAt(0).toUpperCase() + state.slice(1);
+          link.addEventListener('click', async (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            await updateBookState(bookId, state);
+            menuContent.classList.remove('show-menu');
+          });
+          resetMenu.appendChild(link);
+        });
+
+        menu.appendChild(menuContent);
+
+        menu.addEventListener('click', (event) => {
+          event.stopPropagation();
+          menuContent.classList.toggle('show-menu');
+        });
+
+        deleteLink.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (confirm(`Are you sure you want to delete "${bookName}"?`)) {
+            deleteBook(bookId);
+          }
+        });
+
+        downloadLink.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          downloadBook(bookId);
+          menuContent.classList.remove('show-menu');
+        });
+
+        bookGrid.insertBefore(tile, trigger);
+        coverObserver.observe(cover);
+      });
+      currentBookOffset += booksToDisplay.length;
+      isLoadingBooks = false;
+      resolve();
     };
 
-    request.onerror = (event) => {
-      console.error('Error fetching books:', event.target.errorCode);
+    metadataRequest.onerror = (event) => {
+      console.error('Error fetching metadata:', event.target.errorCode);
       if (taskId === currentDisplayBooksTaskId) {
         isLoadingBooks = false;
       }
