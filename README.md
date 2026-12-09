@@ -65,7 +65,8 @@ the browser's IndexedDB.
     *   **Tagging System**:
         *   Create, edit, and delete tags.
         *   Assign multiple tags to a book.
-        *   Filter the library by one or more tags.
+        *   Filter the library by one or more tags, or select `Untagged`
+          (alone or combined with tags) to include books without any tag.
     *   **Bulk Operations**:
         *   Enter a "selection mode" by long-pressing on a book.
         *   Select multiple books to perform actions on them

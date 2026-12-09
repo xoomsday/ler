@@ -7,6 +7,7 @@ const STORE_METADATA_NAME = 'metadata';
 const STORE_BOOKMARKS_NAME = 'bookmarks';
 const STORE_TAGS_NAME = 'tags';
 const STORE_BOOK_TAGS_NAME = 'book_tags';
+const UNTAGGED_TAG_FILTER = 'untagged';
 
 let db;
 let currentBook;
@@ -1164,7 +1165,9 @@ function restoreStateFilters() {
 function saveTagFilters() {
   const checkedTags = [
     ...document.querySelectorAll('#tag-filter-options input[name="tag"]:checked')
-  ].map(cb => parseInt(cb.value, 10));
+  ].map(cb => cb.value === UNTAGGED_TAG_FILTER
+    ? UNTAGGED_TAG_FILTER
+    : parseInt(cb.value, 10));
   localStorage.setItem('ler-filter-tags', JSON.stringify(checkedTags));
 }
 
@@ -1288,17 +1291,42 @@ async function populateTagFilter() {
   }
 
   let savedTagIds = new Set();
+  let savedUntagged = false;
   const savedTagsJson = localStorage.getItem('ler-filter-tags');
   if (savedTagsJson) {
     try {
       const parsed = JSON.parse(savedTagsJson);
       if (Array.isArray(parsed)) {
-        savedTagIds = new Set(parsed.map(id => parseInt(id, 10)));
+        parsed.forEach(item => {
+          if (item === UNTAGGED_TAG_FILTER) {
+            savedUntagged = true;
+          } else {
+            const parsedId = parseInt(item, 10);
+            if (!Number.isNaN(parsedId)) {
+              savedTagIds.add(parsedId);
+            }
+          }
+        });
       }
     } catch (e) {
       console.warn('Could not restore tag filters:', e);
     }
   }
+
+  const untaggedLabel = document.createElement('label');
+  untaggedLabel.className = 'special-tag-option';
+  const untaggedCheckbox = document.createElement('input');
+  untaggedCheckbox.type = 'checkbox';
+  untaggedCheckbox.name = 'tag';
+  untaggedCheckbox.value = UNTAGGED_TAG_FILTER;
+  untaggedCheckbox.checked = savedUntagged;
+  untaggedLabel.appendChild(untaggedCheckbox);
+  untaggedLabel.appendChild(document.createTextNode(' Untagged'));
+  optionsContainer.appendChild(untaggedLabel);
+
+  const divider = document.createElement('hr');
+  divider.className = 'filter-options-divider';
+  optionsContainer.appendChild(divider);
 
   tags.forEach(tag => {
     const label = document.createElement('label');
@@ -2745,6 +2773,9 @@ async function saveBookTags() {
 
   transaction.oncomplete = () => {
     closeTagEditor();
+    if (document.querySelector('#tag-filter-options input[name="tag"]:checked')) {
+      displayBooks();
+    }
   };
 }
 
@@ -3318,26 +3349,52 @@ function displayBooks(append = false) {
               .filter(cb => cb.checked).map(cb => cb.value);
 
         // --- Tag Filtering ---
-        const filterTagCheckboxes =
-              document.querySelectorAll('#tag-filter-options input[name="tag"]');
-        const activeTagFilters = [...filterTagCheckboxes]
-              .filter(cb => cb.checked).map(cb => parseInt(cb.value, 10));
+        const checkedTagCheckboxes = [
+          ...document.querySelectorAll('#tag-filter-options input[name="tag"]:checked')
+        ];
+        const includeUntagged = checkedTagCheckboxes.some(
+          cb => cb.value === UNTAGGED_TAG_FILTER
+        );
+        const activeTagIds = checkedTagCheckboxes
+          .filter(cb => cb.value !== UNTAGGED_TAG_FILTER)
+          .map(cb => parseInt(cb.value, 10))
+          .filter(id => !Number.isNaN(id));
 
+        const hasTagFilter = includeUntagged || activeTagIds.length > 0;
         let booksMatchingTags = null;
-        if (activeTagFilters.length > 0) {
+        let taggedBookIds = null;
+
+        if (hasTagFilter) {
           const bookTagsTx = db.transaction([STORE_BOOK_TAGS_NAME], 'readonly');
           const bookTagsStore = bookTagsTx.objectStore(STORE_BOOK_TAGS_NAME);
-          booksMatchingTags = new Set();
 
-          for (const tagId of activeTagFilters) {
-            const tagIndex = bookTagsStore.index('by_tagId');
-            const booksForTag =
-                  await new Promise(resolve => tagIndex
-                                    .getAll(tagId).onsuccess =
-                                    e => resolve(e.target.result));
-            booksForTag.forEach(bookTag => {
-              booksMatchingTags.add(bookTag.bookId);
+          if (includeUntagged) {
+            const allBookTags = await new Promise(resolve => bookTagsStore
+                                                  .getAll().onsuccess =
+                                                  e => resolve(e.target.result));
+            taggedBookIds = new Set();
+            const activeTagIdSet = new Set(activeTagIds);
+            if (activeTagIdSet.size > 0) {
+              booksMatchingTags = new Set();
+            }
+            allBookTags.forEach(bookTag => {
+              taggedBookIds.add(bookTag.bookId);
+              if (booksMatchingTags && activeTagIdSet.has(bookTag.tagId)) {
+                booksMatchingTags.add(bookTag.bookId);
+              }
             });
+          } else {
+            booksMatchingTags = new Set();
+            for (const tagId of activeTagIds) {
+              const tagIndex = bookTagsStore.index('by_tagId');
+              const booksForTag =
+                    await new Promise(resolve => tagIndex
+                                      .getAll(tagId).onsuccess =
+                                      e => resolve(e.target.result));
+              booksForTag.forEach(bookTag => {
+                booksMatchingTags.add(bookTag.bookId);
+              });
+            }
           }
         }
 
@@ -3356,8 +3413,12 @@ function displayBooks(append = false) {
             return false;
           }
           // Tag filter check
-          if (booksMatchingTags && !booksMatchingTags.has(book.id)) {
-            return false;
+          if (hasTagFilter) {
+            const matchesSelectedTag = Boolean(booksMatchingTags && booksMatchingTags.has(book.id));
+            const matchesUntagged = Boolean(includeUntagged && taggedBookIds && !taggedBookIds.has(book.id));
+            if (!matchesSelectedTag && !matchesUntagged) {
+              return false;
+            }
           }
           // Title search filter check
           if (searchQuery && !normalizeSearchText(book.name).includes(searchQuery)) {

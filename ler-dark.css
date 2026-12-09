@@ -139,6 +139,10 @@ body.dark-mode {
   background-color: #444;
 }
 
+.dark-mode .filter-options-divider {
+  border-top-color: #555;
+}
+
 .dark-mode #title-search-input {
   background-color: #222;
   border-color: #555;
