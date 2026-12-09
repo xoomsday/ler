@@ -2179,9 +2179,7 @@ async function addNewBookmark() {
 
   let textSnippet = "Bookmark"; // Default text
   if (isCbz) {
-    textSnippet = (pagesCurrentlyDisplayed === 2 && currentComicPage + 1 < comicBookPages.length)
-      ? `Pages ${currentComicPage + 1}–${currentComicPage + 2}`
-      : `Page ${currentComicPage + 1}`;
+    textSnippet = `Page ${currentComicPage + 1}`;
   } else {
     try {
       const startRange = await currentBook.getRange(startCfi);
