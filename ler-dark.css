@@ -57,8 +57,30 @@ body.dark-mode {
   color: #bb86fc;
 }
 
+.dark-mode #toc-overlay ul.cbz-bookmark-grid li {
+  border-color: #444;
+  background-color: #161616;
+}
+
+.dark-mode #toc-overlay ul.cbz-bookmark-grid li:hover {
+  background-color: #242424;
+}
+
+.dark-mode #toc-overlay a.bookmark-link-cbz {
+  color: #fff;
+}
+
 .dark-mode .bookmark-thumb {
   background-color: #222;
+  border-color: #555;
+}
+
+.dark-mode .bookmark-date {
+  color: #aaa;
+}
+
+.dark-mode #bookmark-preview-img {
+  background-color: #111;
   border-color: #555;
 }
 

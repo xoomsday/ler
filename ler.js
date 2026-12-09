@@ -1877,7 +1877,47 @@ function toggleToc() {
   toggleOverlay('toc');
 }
 
+function showBookmarkPreview(src, forceCentered = false) {
+  const preview = document.getElementById('bookmark-preview');
+  const previewImg = document.getElementById('bookmark-preview-img');
+  const tocOverlay = document.getElementById('toc-overlay');
+  if (!preview || !previewImg || !src) return;
+
+  const overlayRect = tocOverlay ? tocOverlay.getBoundingClientRect() : null;
+  const overlayRight = overlayRect ? overlayRect.right : 0;
+  const useSidePane = !forceCentered && (window.innerWidth - overlayRight) >= 260;
+
+  preview.classList.toggle('centered', !useSidePane);
+  if (useSidePane) {
+    preview.style.top = `${overlayRect ? overlayRect.top : 0}px`;
+    preview.style.bottom = '0';
+    preview.style.left = `${overlayRight}px`;
+    preview.style.right = '0';
+  } else {
+    preview.style.top = '';
+    preview.style.bottom = '';
+    preview.style.left = '';
+    preview.style.right = '';
+  }
+
+  previewImg.src = src;
+  preview.style.display = 'flex';
+}
+
+function hideBookmarkPreview() {
+  const preview = document.getElementById('bookmark-preview');
+  const previewImg = document.getElementById('bookmark-preview-img');
+  if (preview) {
+    preview.style.display = 'none';
+    preview.classList.remove('centered');
+  }
+  if (previewImg) {
+    previewImg.removeAttribute('src');
+  }
+}
+
 function revokeBookmarkThumbUrls() {
+  hideBookmarkPreview();
   activeBookmarkThumbUrls.forEach(url => URL.revokeObjectURL(url));
   activeBookmarkThumbUrls = [];
 }
@@ -1954,6 +1994,9 @@ async function generateBookmarksList() {
     const isCbz = currentBookType === 'cbz';
 
     const ul = document.createElement('ul');
+    if (isCbz) {
+      ul.className = 'cbz-bookmark-grid';
+    }
     bookBookmarks.sort((a, b) => compareBookmarks(a, b, isCbz)).forEach((bookmark) => {
       const li = document.createElement('li');
 
@@ -1963,13 +2006,14 @@ async function generateBookmarksList() {
       const created = new Date(bookmark.created);
       const dateString = created.toLocaleString();
       const pageNum = isCbz ? parseInt(bookmark.cfi, 10) : NaN;
+      let suppressNextClick = false;
       let text = bookmark.text;
       if (isCbz) {
         const label = (text && text !== 'Bookmark')
           ? text
           : (!Number.isNaN(pageNum) ? `Page ${pageNum + 1}` : 'Bookmark');
-        text = `${label} (${dateString})`;
         a.className = 'bookmark-link-cbz';
+        a.draggable = false;
 
         const pageFile = (!Number.isNaN(pageNum) && pageNum >= 0 && pageNum < comicBookPages.length)
           ? comicBookPages[pageNum]
@@ -1978,18 +2022,85 @@ async function generateBookmarksList() {
           const thumb = document.createElement('img');
           thumb.className = 'bookmark-thumb';
           thumb.alt = label;
+          thumb.draggable = false;
           a.appendChild(thumb);
           pageFile.async('blob').then(blob => {
             if (!thumb.isConnected) return;
             const url = URL.createObjectURL(blob);
             activeBookmarkThumbUrls.push(url);
             thumb.src = url;
+            if (!isTouchDevice && a.matches(':hover')) {
+              showBookmarkPreview(url, false);
+            }
           }).catch(e => console.warn('Could not load bookmark thumbnail:', e));
+
+          // Desktop hover preview beside the drawer
+          a.addEventListener('mouseenter', (event) => {
+            if (isTouchDevice || isSyntheticMouseEvent(event) || !thumb.src) return;
+            showBookmarkPreview(thumb.src, false);
+          });
+          a.addEventListener('mouseleave', hideBookmarkPreview);
+
+          // Touch long-press centered preview (cancels on scroll)
+          let longPressTimer = null;
+          let longPressActive = false;
+          let touchOrigin = null;
+
+          const cancelLongPress = () => {
+            clearTimeout(longPressTimer);
+            longPressTimer = null;
+            touchOrigin = null;
+          };
+
+          a.addEventListener('touchstart', (event) => {
+            markTouchInteraction();
+            cancelLongPress();
+            longPressActive = false;
+            suppressNextClick = false;
+            if (event.touches.length !== 1) return;
+            const touch = event.touches[0];
+            touchOrigin = { x: touch.clientX, y: touch.clientY };
+            longPressTimer = setTimeout(() => {
+              longPressTimer = null;
+              if (thumb.src && thumb.isConnected && tocOverlay.style.display !== 'none') {
+                longPressActive = true;
+                suppressNextClick = true;
+                showBookmarkPreview(thumb.src, true);
+              }
+            }, 350);
+          }, { passive: true });
+
+          a.addEventListener('touchmove', (event) => {
+            if (!touchOrigin || longPressActive || event.touches.length !== 1) return;
+            const touch = event.touches[0];
+            if (Math.abs(touch.clientX - touchOrigin.x) > 10 ||
+                Math.abs(touch.clientY - touchOrigin.y) > 10) {
+              cancelLongPress();
+            }
+          }, { passive: true });
+
+          const endLongPress = (event) => {
+            cancelLongPress();
+            if (longPressActive) {
+              longPressActive = false;
+              if (event.cancelable) event.preventDefault();
+              hideBookmarkPreview();
+            }
+          };
+          a.addEventListener('touchend', endLongPress);
+          a.addEventListener('touchcancel', endLongPress);
+          a.addEventListener('contextmenu', (event) => event.preventDefault());
         }
 
         const labelSpan = document.createElement('span');
-        labelSpan.textContent = text;
+        labelSpan.className = 'bookmark-label';
+        labelSpan.textContent = label;
         a.appendChild(labelSpan);
+
+        const dateSpan = document.createElement('span');
+        dateSpan.className = 'bookmark-date';
+        dateSpan.textContent = dateString;
+        a.appendChild(dateSpan);
       } else {
         if (text === 'Bookmark' || !text) {
           text = `Bookmark from ${dateString}`;
@@ -2001,6 +2112,10 @@ async function generateBookmarksList() {
 
       a.addEventListener('click', async (event) => {
         event.preventDefault();
+        if (suppressNextClick) {
+          suppressNextClick = false;
+          return;
+        }
         try {
           if (isCbz) {
             if (!Number.isNaN(pageNum) && pageNum >= 0 && pageNum < comicBookPages.length) {
