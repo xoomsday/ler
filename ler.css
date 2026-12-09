@@ -92,6 +92,15 @@ h1 {
   background-color: #ddd;
 }
 
+.filter-btn.active {
+  border-color: #007bff;
+  background-color: #e7f1ff;
+}
+
+.filter-btn.active:hover {
+  background-color: #d0e5ff;
+}
+
 .filter-options {
   display: none;
   position: absolute;
@@ -194,15 +203,6 @@ h1 {
 
 #title-search-btn {
   flex-shrink: 0;
-}
-
-#title-search-btn.active {
-  border-color: #007bff;
-  background-color: #e7f1ff;
-}
-
-#title-search-btn.active:hover {
-  background-color: #d0e5ff;
 }
 
 #title-search-box {

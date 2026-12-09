@@ -117,6 +117,15 @@ body.dark-mode {
   background-color: #444;
 }
 
+.dark-mode .filter-btn.active {
+  border-color: #00aaff;
+  background-color: #1a3a52;
+}
+
+.dark-mode .filter-btn.active:hover {
+  background-color: #245070;
+}
+
 .dark-mode .filter-options {
   background-color: #333;
   border-color: #555;
@@ -128,15 +137,6 @@ body.dark-mode {
 
 .dark-mode .filter-options label:hover {
   background-color: #444;
-}
-
-.dark-mode #title-search-btn.active {
-  border-color: #00aaff;
-  background-color: #1a3a52;
-}
-
-.dark-mode #title-search-btn.active:hover {
-  background-color: #245070;
 }
 
 .dark-mode #title-search-input {

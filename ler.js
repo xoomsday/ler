@@ -1070,10 +1070,12 @@ window.addEventListener('load', async () => {
   // --- Event Listeners for Filter Changes ---
   stateFilterOptions.addEventListener('change', () => {
     saveStateFilters();
+    updateStateFilterUI();
     displayBooks();
   });
   tagFilterOptions.addEventListener('change', () => {
     saveTagFilters();
+    updateTagFilterUI();
     displayBooks();
   });
   importFileInput.addEventListener('change', importProgress);
@@ -1106,20 +1108,57 @@ function saveStateFilters() {
   localStorage.setItem('ler-filter-states', JSON.stringify(checkedStates));
 }
 
+function updateStateFilterUI() {
+  const stateBtn = document.getElementById('state-filter-btn');
+  if (!stateBtn) return;
+  const allCheckboxes = [
+    ...document.querySelectorAll('#state-filter-options input[name="state"]')
+  ];
+  const checkedCheckboxes = allCheckboxes.filter(cb => cb.checked);
+  const isFiltered = checkedCheckboxes.length < allCheckboxes.length;
+  stateBtn.classList.toggle('active', isFiltered);
+  if (isFiltered) {
+    const labels = checkedCheckboxes.map(cb => cb.parentElement.textContent.trim());
+    stateBtn.title = labels.length > 0
+      ? `Filtering by state: ${labels.join(', ')}`
+      : 'Filtering by state: none selected';
+  } else {
+    stateBtn.title = 'Filter by state';
+  }
+}
+
+function updateTagFilterUI() {
+  const tagBtn = document.getElementById('tag-filter-btn');
+  if (!tagBtn) return;
+  const checkedCheckboxes = [
+    ...document.querySelectorAll('#tag-filter-options input[name="tag"]:checked')
+  ];
+  const isFiltered = checkedCheckboxes.length > 0;
+  tagBtn.classList.toggle('active', isFiltered);
+  if (isFiltered) {
+    const labels = checkedCheckboxes.map(cb => cb.parentElement.textContent.trim());
+    tagBtn.title = `Filtering by tag: ${labels.join(', ')}`;
+  } else {
+    tagBtn.title = 'Filter by tag';
+  }
+}
+
 function restoreStateFilters() {
   const saved = localStorage.getItem('ler-filter-states');
-  if (!saved) return;
-  try {
-    const savedStates = JSON.parse(saved);
-    if (Array.isArray(savedStates)) {
-      const savedSet = new Set(savedStates);
-      document.querySelectorAll('#state-filter-options input[name="state"]').forEach(cb => {
-        cb.checked = savedSet.has(cb.value);
-      });
+  if (saved) {
+    try {
+      const savedStates = JSON.parse(saved);
+      if (Array.isArray(savedStates)) {
+        const savedSet = new Set(savedStates);
+        document.querySelectorAll('#state-filter-options input[name="state"]').forEach(cb => {
+          cb.checked = savedSet.has(cb.value);
+        });
+      }
+    } catch (e) {
+      console.warn('Could not restore state filters:', e);
     }
-  } catch (e) {
-    console.warn('Could not restore state filters:', e);
   }
+  updateStateFilterUI();
 }
 
 function saveTagFilters() {
@@ -1244,6 +1283,7 @@ async function populateTagFilter() {
     message.style.fontSize = '0.9em';
     message.textContent = 'No tags created yet.';
     optionsContainer.appendChild(message);
+    updateTagFilterUI();
     return;
   }
 
@@ -1271,6 +1311,7 @@ async function populateTagFilter() {
     label.appendChild(document.createTextNode(` ${tag.name}`));
     optionsContainer.appendChild(label);
   });
+  updateTagFilterUI();
 }
 
 function populateBulkTagDropdowns(tags) {
