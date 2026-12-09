@@ -115,11 +115,11 @@ the browser's IndexedDB.
       globally.
     *   **EPUB Rendering**: Opens and displays EPUB files using the
       `epub.js` library.
-    *   **Table of Contents (TOC) & Bookmarking**: A unified overlay
-      (for EPUBs) allows for easy navigation. Users can jump to
-      chapters via the TOC or create/delete/navigate to bookmarks. The
-      view can be switched between TOC and Bookmarks without closing
-      the overlay.
+    *   **Table of Contents (TOC) & Bookmarking**: Create, delete, and
+      navigate to bookmarks in both EPUB (with text snippets) and CBZ
+      (with page labels and live page thumbnails) views. For EPUBs, a
+      unified overlay lets you switch between TOC and Bookmarks without
+      closing the drawer.
     *   **Immersive Reader Interface**:
         *   **Auto-Hiding Controls**: To minimize distractions, the top
           control bar and the side page-turn buttons automatically fade
@@ -164,6 +164,8 @@ the browser's IndexedDB.
             *   `d`: Toggle reading **d**irection (LTR/RTL).
             *   `s`: **S**plit a two-page spread into single pages, or
               rejoin a previously split page.
+            *   `m`: Toggle Bookmarks overlay.
+            *   `b`: Add **b**ookmark at current page.
     *   **Interactive Content**: The main content area of the book is
       fully interactive, allowing you to click on hyperlinks within
       the EPUB text (e.g., in a table of contents page).
@@ -208,8 +210,8 @@ the browser's IndexedDB.
 10. **Adjust Display (Comic)**: Use the on-screen pill controls to
     toggle reading direction (LTR/RTL) or to split/rejoin two-page
     spreads. Use the `d` and `s` keys for the same actions.
-11. **Use TOC/Bookmarks (EPUB)**: Click the `☰` (Table of Contents) or
-    `🔖` (Bookmark) buttons to access those features.
+11. **Use TOC/Bookmarks**: Click the `☰` (Table of Contents, EPUB) or
+    `🔖` (Bookmarks, EPUB and CBZ) buttons to access those features.
 12. **Close the Book**: Click the `X` button to return to the book
     grid. Your position will be saved.
 

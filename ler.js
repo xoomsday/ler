@@ -44,6 +44,7 @@ let isSelectionModeActive = false;
 let selectedBookIds = new Set();
 let forceSimpleNext = true;
 let activeCoverObjectUrls = [];
+let activeBookmarkThumbUrls = [];
 let coverObserver = new IntersectionObserver((entries, observer) => {
   entries.forEach(entry => {
     if (entry.isIntersecting) {
@@ -111,6 +112,7 @@ function hideControls() {
   if (tocOverlay) {
     tocOverlay.style.display = 'none';
     tocOverlay.dataset.content = '';
+    revokeBookmarkThumbUrls();
   }
 }
 
@@ -1851,6 +1853,7 @@ function toggleOverlay(type) {
     // Hide the overlay and restart the auto-hide timer
     tocOverlay.style.display = 'none';
     tocOverlay.dataset.content = '';
+    revokeBookmarkThumbUrls();
     showControls();
   } else {
     // Show the overlay, and cancel any pending auto-hide
@@ -1874,7 +1877,13 @@ function toggleToc() {
   toggleOverlay('toc');
 }
 
+function revokeBookmarkThumbUrls() {
+  activeBookmarkThumbUrls.forEach(url => URL.revokeObjectURL(url));
+  activeBookmarkThumbUrls = [];
+}
+
 function generateToc() {
+  revokeBookmarkThumbUrls();
   const tocOverlay = document.getElementById('toc-overlay');
   tocOverlay.innerHTML = '<h3>Table of Contents</h3>';
 
@@ -1902,6 +1911,7 @@ function toggleBookmarksOverlay() {
 }
 
 async function generateBookmarksList() {
+  revokeBookmarkThumbUrls();
   const tocOverlay = document.getElementById('toc-overlay');
   tocOverlay.innerHTML = '<h3>Bookmarks</h3>';
 
@@ -1919,7 +1929,9 @@ async function generateBookmarksList() {
   const request = index.getAll(currentBookId);
 
   request.onsuccess = () => {
+    if (!addButton.isConnected) return;
     const bookBookmarks = request.result || [];
+    const isCbz = currentBookType === 'cbz';
 
     const ul = document.createElement('ul');
     bookBookmarks.sort((a, b) => a.created - b.created).forEach((bookmark) => {
@@ -1930,21 +1942,56 @@ async function generateBookmarksList() {
 
       const created = new Date(bookmark.created);
       const dateString = created.toLocaleString();
+      const pageNum = isCbz ? parseInt(bookmark.cfi, 10) : NaN;
       let text = bookmark.text;
-      if (text === 'Bookmark' || !text) {
-        text = `Bookmark from ${dateString}`;
+      if (isCbz) {
+        const label = (text && text !== 'Bookmark')
+          ? text
+          : (!Number.isNaN(pageNum) ? `Page ${pageNum + 1}` : 'Bookmark');
+        text = `${label} (${dateString})`;
+        a.className = 'bookmark-link-cbz';
+
+        const pageFile = (!Number.isNaN(pageNum) && pageNum >= 0 && pageNum < comicBookPages.length)
+          ? comicBookPages[pageNum]
+          : null;
+        if (pageFile) {
+          const thumb = document.createElement('img');
+          thumb.className = 'bookmark-thumb';
+          thumb.alt = label;
+          a.appendChild(thumb);
+          pageFile.async('blob').then(blob => {
+            if (!thumb.isConnected) return;
+            const url = URL.createObjectURL(blob);
+            activeBookmarkThumbUrls.push(url);
+            thumb.src = url;
+          }).catch(e => console.warn('Could not load bookmark thumbnail:', e));
+        }
+
+        const labelSpan = document.createElement('span');
+        labelSpan.textContent = text;
+        a.appendChild(labelSpan);
       } else {
-        text = `${text}... (${dateString})`;
+        if (text === 'Bookmark' || !text) {
+          text = `Bookmark from ${dateString}`;
+        } else {
+          text = `${text}... (${dateString})`;
+        }
+        a.textContent = text;
       }
-      a.textContent = text;
 
       a.addEventListener('click', async (event) => {
         event.preventDefault();
         try {
-          await gotoCFI(bookmark.cfi);
+          if (isCbz) {
+            if (!Number.isNaN(pageNum) && pageNum >= 0 && pageNum < comicBookPages.length) {
+              await displayComicPage(pageNum);
+            }
+          } else {
+            await gotoCFI(bookmark.cfi);
+          }
           toggleOverlay('bookmarks');
         } catch (e) {
-          console.error("Error navigating to CFI:", e);
+          console.error("Error navigating to bookmark:", e);
         }
       });
 
@@ -2086,14 +2133,24 @@ async function gotoCFI(cfi, allowPreempt = false) {
 }
 
 async function addNewBookmark() {
-  if (!currentBookId || !currentRendition) return;
+  if (!currentBookId) return;
 
-  const location = currentRendition.currentLocation();
-  if (!location || !location.start || !location.end) {
-    return;
+  const isCbz = currentBookType === 'cbz';
+  let startCfi;
+  let endCfi = null;
+
+  if (isCbz) {
+    if (comicBookPages.length === 0) return;
+    startCfi = currentComicPage.toString();
+  } else {
+    if (!currentRendition) return;
+    const location = currentRendition.currentLocation();
+    if (!location || !location.start || !location.end) {
+      return;
+    }
+    startCfi = location.start.cfi;
+    endCfi = location.end.cfi;
   }
-  const startCfi = location.start.cfi;
-  const endCfi = location.end.cfi;
 
   const existing = await new Promise((resolve, reject) => {
     const trans = db.transaction([STORE_BOOKMARKS_NAME], 'readonly');
@@ -2121,23 +2178,29 @@ async function addNewBookmark() {
   }
 
   let textSnippet = "Bookmark"; // Default text
-  try {
-    const startRange = await currentBook.getRange(startCfi);
-    const endRange = await currentBook.getRange(endCfi);
-    const range = startRange.startContainer.ownerDocument.createRange();
-    range.setStart(startRange.startContainer, startRange.startOffset);
-    range.setEnd(endRange.endContainer, endRange.endOffset);
+  if (isCbz) {
+    textSnippet = (pagesCurrentlyDisplayed === 2 && currentComicPage + 1 < comicBookPages.length)
+      ? `Pages ${currentComicPage + 1}–${currentComicPage + 2}`
+      : `Page ${currentComicPage + 1}`;
+  } else {
+    try {
+      const startRange = await currentBook.getRange(startCfi);
+      const endRange = await currentBook.getRange(endCfi);
+      const range = startRange.startContainer.ownerDocument.createRange();
+      range.setStart(startRange.startContainer, startRange.startOffset);
+      range.setEnd(endRange.endContainer, endRange.endOffset);
 
-    const fragment = range.cloneContents();
-    const div = document.createElement('div');
-    div.appendChild(fragment);
+      const fragment = range.cloneContents();
+      const div = document.createElement('div');
+      div.appendChild(fragment);
 
-    const text = extractBaseText(div).substring(0, 100);
-    if (text) {
-      textSnippet = text;
+      const text = extractBaseText(div).substring(0, 100);
+      if (text) {
+        textSnippet = text;
+      }
+    } catch (e) {
+      console.error("Could not generate text snippet for bookmark:", e);
     }
-  } catch (e) {
-    console.error("Could not generate text snippet for bookmark:", e);
   }
 
   const newBookmark = {
@@ -2367,6 +2430,15 @@ async function handleCbzKeyPress(event) {
   case 's':
     toggleSpread();
     break;
+  case 'm':
+    toggleBookmarksOverlay();
+    break;
+  case 'b':
+    await addNewBookmark();
+    if (document.getElementById('toc-overlay').dataset.content === 'bookmarks') {
+      await generateBookmarksList();
+    }
+    break;
   case '.':
     toggleControls();
     break;
@@ -2397,6 +2469,8 @@ function generateHelpContent(bookType) {
       { key: '→', description: 'Next page' },
       { key: 'd', description: 'Toggle reading direction (LTR/RTL)' },
       { key: 's', description: 'Toggle split/rejoin for current page' },
+      { key: 'm', description: 'Toggle Bookmarks' },
+      { key: 'b', description: 'Add bookmark' },
       { key: '?', description: 'Show/hide this help' }
     ];
   } else { // epub

@@ -57,6 +57,11 @@ body.dark-mode {
   color: #bb86fc;
 }
 
+.dark-mode .bookmark-thumb {
+  background-color: #222;
+  border-color: #555;
+}
+
 .dark-mode #viewer {
   background-color: #000;
 }
