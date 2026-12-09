@@ -831,7 +831,7 @@ window.addEventListener('load', async () => {
     updateTocOverlayPosition();
     if (currentBookType === 'cbz' &&
         elementStyle('reader-view').display === 'block') {
-      displayComicPage(currentComicPage);
+      displayComicPage(currentComicPage, true);
     }
   });
 
@@ -1984,7 +1984,7 @@ async function generateBookmarksList() {
         try {
           if (isCbz) {
             if (!Number.isNaN(pageNum) && pageNum >= 0 && pageNum < comicBookPages.length) {
-              await displayComicPage(pageNum);
+              await displayComicPage(pageNum, true);
             }
           } else {
             await gotoCFI(bookmark.cfi);
@@ -4027,7 +4027,7 @@ async function openComicBook(bookRecord, metadata) {
 
   currentSliderInputHandler = () => {
     const pageNum = parseInt(slider.value, 10);
-    displayComicPage(pageNum);
+    displayComicPage(pageNum, true);
   };
   slider.addEventListener('input', currentSliderInputHandler);
 
@@ -4053,7 +4053,7 @@ async function openComicBook(bookRecord, metadata) {
     currentComicPage = parseInt(metadata.lastLocation, 10) || 0;
   }
 
-  displayComicPage(currentComicPage);
+  displayComicPage(currentComicPage, true);
 }
 
 
@@ -4077,7 +4077,60 @@ async function getBookMetadata(bookId) {
   });
 }
 
-async function displayComicPage(pageNumber) {
+function computeComicPageLayout(pageNumber, page1Dims, page2Dims, viewerDims) {
+  // 1. Level 1: Manual User Override (Highest Priority)
+  if (soloPageExceptions.includes(pageNumber)) {
+    return 'single';
+  }
+  // Edge cases: Cover page or no next page always single
+  if (pageNumber === 0 || !page2Dims) {
+    return 'single';
+  }
+  // 2. Level 2: Explicit Metadata from ComicInfo.xml (Second Priority)
+  if (comicInfoPageLayouts.get(pageNumber) === 'double') {
+    return 'double';
+  }
+  // 3. Level 3: Automatic "Wasted Pixel" Calculation in landscape (Lowest Priority)
+  if (viewerDims.width > viewerDims.height) {
+    const scaleSingle = Math.min(viewerDims.width / page1Dims.width,
+                                 viewerDims.height / page1Dims.height);
+    const areaSingle = (page1Dims.width * scaleSingle) * (page1Dims.height * scaleSingle);
+    const wastedSingle = (viewerDims.width * viewerDims.height) - areaSingle;
+
+    const combinedWidth = page1Dims.width + page2Dims.width;
+    const combinedHeight = Math.max(page1Dims.height, page2Dims.height);
+    const scaleDouble = Math.min(viewerDims.width / combinedWidth,
+                                 viewerDims.height / combinedHeight);
+    const areaDouble = (combinedWidth * scaleDouble) * (combinedHeight * scaleDouble);
+    const wastedDouble = (viewerDims.width * viewerDims.height) - areaDouble;
+
+    if (wastedDouble < wastedSingle) {
+      return 'double';
+    }
+  }
+  return 'single';
+}
+
+function findCandidateComicSpreadStart(pageNumber, viewerDims) {
+  const isLandscape = viewerDims.width > viewerDims.height;
+  let i = 0;
+  while (i < pageNumber) {
+    const canPair = (
+      i > 0 &&
+      i + 1 < comicBookPages.length &&
+      !soloPageExceptions.includes(i) &&
+      (comicInfoPageLayouts.get(i) === 'double' || isLandscape)
+    );
+    const step = canPair ? 2 : 1;
+    if (i + step > pageNumber) {
+      return i;
+    }
+    i += step;
+  }
+  return pageNumber;
+}
+
+async function displayComicPage(pageNumber, alignToSpread = false) {
   if (pageNumber < 0 || pageNumber >= comicBookPages.length) {
     return;
   }
@@ -4097,71 +4150,60 @@ async function displayComicPage(pageNumber) {
   isNavigating = true;
 
   try {
-    const slider = document.getElementById('progress-slider');
-    const currentLabel = document.getElementById('progress-current-label');
-    slider.value = pageNumber;
-    currentLabel.textContent = pageNumber + 1;
-
-    currentComicPage = pageNumber;
     const viewer = document.getElementById('viewer');
-
     const readerView = document.getElementById('reader-view');
     const spreadToggleButton = document.getElementById('spread-toggle');
-
-    // --- Layout Decision Logic ---
-    const page1File = comicBookPages[pageNumber];
-    const page2File = ((pageNumber + 1 < comicBookPages.length)
-                       ? comicBookPages[pageNumber + 1]
-                       : null);
-
-    const [page1Dims, page2Dims] = await Promise.all([
-      getImageDimensions(page1File),
-      getImageDimensions(page2File)
-    ]);
-
-    if (taskId !== currentCbzTaskId) return;
-
     const viewerDims = { width: viewer.clientWidth, height: viewer.clientHeight };
 
-    let layout = 'single'; // Default layout
+    // --- Layout Decision Logic ---
+    let targetPage = pageNumber;
+    let page1File = comicBookPages[targetPage];
+    let page1Dims = await getImageDimensions(page1File);
+    if (taskId !== currentCbzTaskId) return;
 
-    // 1. Level 1: Manual User Override (Highest Priority)
-    if (soloPageExceptions.includes(pageNumber)) {
-      layout = 'single';
-    } else if (pageNumber === 0 || !page2File) {
-      // Edge cases: Cover page or no next page always single
-      layout = 'single';
-    } else if (comicInfoPageLayouts.get(pageNumber) === 'double') {
-      // 2. Level 2: Explicit Metadata from ComicInfo.xml (Second Priority)
-      layout = 'double';
-    } else if (viewerDims.width > viewerDims.height) {
-      // Only consider two-page layout in landscape
-      // 3. Level 3: Automatic "Wasted Pixel" Calculation (Lowest Priority)
-      // Calculate wasted pixels for single page
-      const scaleSingle = Math.min(viewerDims.width / page1Dims.width,
-                                   viewerDims.height / page1Dims.height);
-      const areaSingle = (page1Dims.width * scaleSingle) * (page1Dims.height * scaleSingle);
-      const wastedSingle = (viewerDims.width * viewerDims.height) - areaSingle;
+    let page2File = null;
+    let page2Dims = null;
+    let layout = null;
 
-      // Calculate wasted pixels for double page
-      const combinedWidth = page1Dims.width + page2Dims.width;
-      const combinedHeight = Math.max(page1Dims.height, page2Dims.height);
-      const scaleDouble = Math.min(viewerDims.width / combinedWidth,
-                                   viewerDims.height / combinedHeight);
-      const areaDouble = (combinedWidth * scaleDouble) * (combinedHeight * scaleDouble);
-      const wastedDouble = (viewerDims.width * viewerDims.height) - areaDouble;
+    if (alignToSpread) {
+      const candidateStart = findCandidateComicSpreadStart(targetPage, viewerDims);
+      if (candidateStart === targetPage - 1) {
+        const prevFile = comicBookPages[candidateStart];
+        const prevDims = await getImageDimensions(prevFile);
+        if (taskId !== currentCbzTaskId) return;
 
-      if (wastedDouble < wastedSingle) {
-        layout = 'double';
+        if (computeComicPageLayout(candidateStart, prevDims, page1Dims, viewerDims) === 'double') {
+          targetPage = candidateStart;
+          page2File = page1File;
+          page2Dims = page1Dims;
+          page1File = prevFile;
+          page1Dims = prevDims;
+          layout = 'double';
+        }
       }
     }
+
+    if (layout === null) {
+      page2File = (targetPage + 1 < comicBookPages.length)
+        ? comicBookPages[targetPage + 1]
+        : null;
+      page2Dims = await getImageDimensions(page2File);
+      if (taskId !== currentCbzTaskId) return;
+      layout = computeComicPageLayout(targetPage, page1Dims, page2Dims, viewerDims);
+    }
+
+    const slider = document.getElementById('progress-slider');
+    const currentLabel = document.getElementById('progress-current-label');
+    slider.value = targetPage;
+    currentLabel.textContent = targetPage + 1;
+    currentComicPage = targetPage;
 
     // --- Rendering Logic ---
     pagesCurrentlyDisplayed = 0;
     readerView.classList.remove('show-spread-toggle');
     spreadToggleButton.textContent = 'Split';
 
-    const isSoloException = soloPageExceptions.includes(pageNumber);
+    const isSoloException = soloPageExceptions.includes(targetPage);
     if (isSoloException) {
       readerView.classList.add('show-spread-toggle');
       spreadToggleButton.textContent = 'Rejoin';
