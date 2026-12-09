@@ -2300,18 +2300,8 @@ async function nextCbzPage() {
 }
 
 async function prevCbzPage() {
-  let targetPage = currentComicPage - 2;
-  if (targetPage < 0) targetPage = 0;
-
-  if (pagesCurrentlyDisplayed === 1 && currentComicPage > 0) {
-    if (soloPageExceptions.includes(targetPage + 1)) {
-      targetPage = currentComicPage - 1;
-    }
-  }
-
-  if (currentComicPage === 1) targetPage = 0;
-
-  await displayComicPage(targetPage);
+  if (currentComicPage <= 0) return;
+  await displayComicPage(currentComicPage - 1, true);
 }
 
 async function nextPage() {
