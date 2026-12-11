@@ -23,6 +23,11 @@ body.dark-mode {
   border-color: #555;
 }
 
+.dark-mode #reader-controls .progress-bookmark-marker {
+  background-color: transparent;
+  border: none;
+}
+
 .dark-mode .control-pill {
   background-color: #333;
   color: #fff;

@@ -81,7 +81,7 @@
       <div style="display: inline; position: absolute;
                   font-size: 8pt;
                   right: 2px; top: 0; opacity: 0.3"
-           id="dateStamp">20261211.0307</div>
+           id="dateStamp">20261211.0309</div>
       </div>
     <div id="book-grid">
       <div id="infinite-scroll-trigger"></div>
@@ -151,7 +151,10 @@
         </div>
       </div>
       <div id="progress-slider-container">
-        <input type="range" id="progress-slider" min="0" value="0" step="1">
+        <div id="progress-slider-track">
+          <input type="range" id="progress-slider" min="0" value="0" step="1">
+          <div id="progress-bookmark-markers"></div>
+        </div>
         <div id="progress-labels">
           <span id="progress-current-label"></span> / <span id="progress-total-label"></span>
         </div>

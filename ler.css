@@ -532,9 +532,63 @@ h1 {
   flex-direction: column;
 }
 
+#progress-slider-track {
+  position: relative;
+  width: 100%;
+}
+
 #progress-slider {
+  display: block;
   width: 100%;
   margin: 0;
+}
+
+#progress-bookmark-markers {
+  position: relative;
+  height: 10px;
+  margin: 0 8px; /* Align markers with range thumb center travel */
+  pointer-events: none;
+}
+
+#progress-bookmark-markers:empty {
+  height: 0;
+}
+
+#reader-controls .progress-bookmark-marker {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  width: 12px;
+  height: 10px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+#reader-view[data-direction="rtl"] .progress-bookmark-marker {
+  transform: translateX(50%);
+}
+
+.progress-bookmark-marker::before {
+  content: '';
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-bottom: 7px solid #d93025;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.3));
+  transition: transform 0.15s ease;
+}
+
+.progress-bookmark-marker:hover::before,
+.progress-bookmark-marker:focus-visible::before {
+  transform: scale(1.3);
 }
 
 #progress-labels {

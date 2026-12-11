@@ -46,6 +46,7 @@ let forceSimpleNext = true;
 let activeCoverObjectUrls = [];
 let activeBookmarkThumbUrls = [];
 let currentPageBookmarkTaskId = 0;
+let currentProgressMarkerTaskId = 0;
 let coverObserver = new IntersectionObserver((entries, observer) => {
   entries.forEach(entry => {
     if (entry.isIntersecting) {
@@ -1516,6 +1517,7 @@ async function closeReader() {
   elementStyle('reader-view').display = 'none';
   document.getElementById('viewer').innerHTML = '';
   clearPageBookmarkIndicators();
+  clearProgressBookmarkMarkers();
   // Restore scrolling for the main view
   document.body.style.overflow = '';
   // Restore flex display
@@ -2300,6 +2302,99 @@ function clearPageBookmarkIndicators() {
   }
 }
 
+function clearProgressBookmarkMarkers() {
+  ++currentProgressMarkerTaskId;
+  const container = document.getElementById('progress-bookmark-markers');
+  if (container) {
+    container.innerHTML = '';
+  }
+}
+
+async function updateProgressBookmarkMarkers() {
+  const container = document.getElementById('progress-bookmark-markers');
+  const readerView = document.getElementById('reader-view');
+  if (!container || !readerView || !currentBookId || readerView.style.display === 'none') {
+    return;
+  }
+
+  const isCbz = currentBookType === 'cbz';
+  const epubReady = Boolean(currentBook && currentBook.locations && currentBook.locations.total > 0);
+  if ((isCbz && comicBookPages.length === 0) || (!isCbz && !epubReady)) {
+    clearProgressBookmarkMarkers();
+    return;
+  }
+
+  const taskId = ++currentProgressMarkerTaskId;
+  let bookmarks;
+  try {
+    bookmarks = await getBookmarksForBook(currentBookId);
+  } catch (e) {
+    console.error('Error loading bookmarks for progress slider:', e);
+    return;
+  }
+  if (taskId !== currentProgressMarkerTaskId || readerView.style.display === 'none') {
+    return;
+  }
+
+  const isRtl = readerView.dataset.direction === 'rtl';
+  const fragment = document.createDocumentFragment();
+
+  bookmarks.sort((a, b) => compareBookmarks(a, b, isCbz)).forEach(bookmark => {
+    let ratio;
+    let label;
+    let pageNum = NaN;
+
+    if (isCbz) {
+      pageNum = parseInt(bookmark.cfi, 10);
+      if (Number.isNaN(pageNum) || pageNum < 0 || pageNum >= comicBookPages.length) {
+        return;
+      }
+      const max = comicBookPages.length - 1;
+      ratio = max > 0 ? pageNum / max : 0;
+      label = (bookmark.text && bookmark.text !== 'Bookmark')
+        ? bookmark.text
+        : `Page ${pageNum + 1}`;
+    } else {
+      const locIdx = currentBook.locations.locationFromCfi(bookmark.cfi);
+      if (locIdx === -1) {
+        return;
+      }
+      const max = currentBook.locations.total - 1;
+      ratio = max > 0 ? locIdx / max : 0;
+      label = (bookmark.text && bookmark.text !== 'Bookmark')
+        ? `${bookmark.text}...`
+        : 'Bookmark';
+    }
+
+    const clamped = Math.max(0, Math.min(1, ratio));
+    const marker = document.createElement('button');
+    marker.type = 'button';
+    marker.className = 'progress-bookmark-marker';
+    marker.dataset.cfi = bookmark.cfi;
+    marker.title = label;
+    marker.setAttribute('aria-label', `Jump to bookmark: ${label}`);
+    if (isRtl) {
+      marker.style.right = `${clamped * 100}%`;
+    } else {
+      marker.style.left = `${clamped * 100}%`;
+    }
+    marker.addEventListener('click', async (event) => {
+      event.stopPropagation();
+      resetControlsTimerIfActive();
+      if (isCbz) {
+        await displayComicPage(pageNum, true);
+      } else {
+        await gotoCFI(bookmark.cfi);
+      }
+    });
+    fragment.appendChild(marker);
+  });
+
+  container.innerHTML = '';
+  container.appendChild(fragment);
+  updateTocOverlayPosition();
+}
+
 function getCbzVisiblePageSlots() {
   const imgs = Array.from(document.querySelectorAll('#viewer img[data-page-index]'));
   const slots = imgs.map(img => ({
@@ -2634,6 +2729,7 @@ async function addNewBookmark(target = null) {
   return new Promise((resolve, reject) => {
     transaction.oncomplete = () => {
       updatePageBookmarkIndicators();
+      updateProgressBookmarkMarkers();
       resolve();
     };
     transaction.onerror = event => reject(event.target.error);
@@ -2650,6 +2746,7 @@ async function deleteBookmarksByIds(bookmarkIds) {
   return new Promise((resolve, reject) => {
     transaction.oncomplete = () => {
       updatePageBookmarkIndicators();
+      updateProgressBookmarkMarkers();
       resolve();
     };
     transaction.onerror = event => reject(event.target.error);
@@ -4489,6 +4586,7 @@ async function openComicBook(bookRecord, metadata) {
 
   slider.max = comicBookPages.length - 1;
   totalLabel.textContent = comicBookPages.length;
+  updateProgressBookmarkMarkers();
 
   // Now that comicBookPages is populated,
   // resolve filenames to indices for comicInfoPageLayouts
@@ -4857,6 +4955,7 @@ function openRendition(bookData, metadata) {
     await currentBookLocationsPromise; // Ensure locations are generated
     slider.max = currentBook.locations.total - 1;
     totalLabel.textContent = currentBook.locations.total - 1;
+    updateProgressBookmarkMarkers();
 
     currentRendition.on('relocated', (location) => {
       const currentLocation = currentBook.locations.locationFromCfi(location.start.cfi);

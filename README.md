@@ -120,8 +120,9 @@ the browser's IndexedDB.
       (with page labels and live page thumbnails) views. A clickable
       dog-ear icon at the bottom outer corner of each visible page
       (bottom-left on the left page and bottom-right on the right page
-      in spreads) indicates bookmarked pages and toggles them directly.
-      For EPUBs, a unified overlay lets you switch between TOC and
+      in spreads) indicates bookmarked pages and toggles them directly,
+      and clickable markers appear beneath the progress slider when the
+      reader controls are shown. For EPUBs, a unified overlay lets you switch between TOC and
       Bookmarks without closing the drawer.
     *   **Immersive Reader Interface**:
         *   **Auto-Hiding Controls**: To minimize distractions, the top
