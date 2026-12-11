@@ -221,11 +221,6 @@ the browser's IndexedDB.
 This section details features that are part of the project's vision but
 are not yet implemented.
 
-*   **Full Page Progression and Writing Mode Support**: While basic RTL
-    support is present, comprehensive testing and support for all
-    `page-progression-direction` and `writing-mode` (e.g.,
-    vertical-rl) CSS attributes are not yet implemented.
-
 ### Potential Reader Improvements (Technical Debt)
 
 These are technical refinements to improve the robustness and
