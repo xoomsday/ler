@@ -486,7 +486,7 @@ export class Paginator extends HTMLElement {
                 minmax(0, var(--_max-height))
                 minmax(var(--_margin), 1fr);
             &.vertical {
-                --_max-column-count-spread: var(--_max-column-count-portrait);
+                --_max-column-count-spread: var(--_max-column-count);
                 --_max-width: var(--_max-block-size);
                 --_max-height: calc(var(--_max-inline-size) * var(--_max-column-count-spread));
             }

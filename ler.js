@@ -782,8 +782,12 @@ window.addEventListener('load', async () => {
     if (elementStyle('reader-view').display !== 'block') return;
     if (currentBookType === 'cbz') {
       displayComicPage(currentComicPage, true);
-    } else if (currentBookType === 'epub' && currentView?.isFixedLayout) {
-      requestAnimationFrame(updatePageBookmarkIndicators);
+    } else if (currentBookType === 'epub' && currentView) {
+      if (currentView.isFixedLayout) {
+        requestAnimationFrame(updatePageBookmarkIndicators);
+      } else {
+        updateVerticalEpubLayout();
+      }
     }
   });
 
@@ -1575,6 +1579,44 @@ const EPUB_SERIF_FONTS = ('"MS PMincho", "Hiragino Mincho ProN", "Yu Mincho", ' 
                           '"YuMincho", "serif-ja", serif');
 const EPUB_SANS_FONTS = ('"Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic", ' +
                          '"sans-serif-ja", sans-serif');
+const VERTICAL_EPUB_MARGIN_PX = 48;
+const VERTICAL_EPUB_GAP_RATIO = 0.07;
+const VERTICAL_EPUB_TWO_TIER_MIN_CHARS = 30;
+
+function updateVerticalEpubLayout(doc = null) {
+  if (!currentView || currentView.isFixedLayout || !currentView.renderer) return;
+  const renderer = currentView.renderer;
+  const targetDoc = doc || renderer.getContents()[0]?.doc;
+  if (!targetDoc || !targetDoc.body) return;
+
+  const win = targetDoc.defaultView;
+  const bodyStyle = win.getComputedStyle(targetDoc.body);
+  const isVertical = bodyStyle.writingMode === 'vertical-rl' ||
+    bodyStyle.writingMode === 'vertical-lr';
+  if (!isVertical) {
+    if (renderer.hasAttribute('max-column-count')) {
+      renderer.removeAttribute('max-column-count');
+      renderer.removeAttribute('max-inline-size');
+    }
+    return;
+  }
+
+  const viewer = document.getElementById('viewer');
+  const avail = Math.max(1, viewer.clientHeight - 2 * VERTICAL_EPUB_MARGIN_PX);
+  const gap = (VERTICAL_EPUB_GAP_RATIO / (1 - VERTICAL_EPUB_GAP_RATIO)) * avail;
+  const tierHeight = avail / 2 - gap;
+  const charPx = parseFloat(bodyStyle.fontSize);
+  const tiers = Number.isFinite(charPx) && charPx > 0 &&
+    tierHeight >= VERTICAL_EPUB_TWO_TIER_MIN_CHARS * charPx ? 2 : 1;
+  const maxColumnCount = String(tiers);
+  const maxInlineSize = `${Math.ceil(avail / tiers)}px`;
+
+  if (renderer.getAttribute('max-column-count') !== maxColumnCount ||
+      renderer.getAttribute('max-inline-size') !== maxInlineSize) {
+    renderer.setAttribute('max-column-count', maxColumnCount);
+    renderer.setAttribute('max-inline-size', maxInlineSize);
+  }
+}
 
 function applyEpubStyles() {
   if (!currentView || !currentView.renderer || !currentView.renderer.setStyles) return;
@@ -1597,6 +1639,7 @@ function applyEpubStyles() {
       font-family: inherit !important;
     }
   `);
+  updateVerticalEpubLayout();
 }
 
 async function increaseFontSize() {
@@ -4887,6 +4930,7 @@ async function openRendition(bookData, metadata) {
 
   view.addEventListener('load', ({ detail: { doc, index } }) => {
     epubDocIndices.set(doc, index);
+    updateVerticalEpubLayout(doc);
     const iframeWin = doc.defaultView;
     const iframeEl = iframeWin ? iframeWin.frameElement : null;
     if (iframeWin) {
