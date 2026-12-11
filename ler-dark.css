@@ -88,6 +88,11 @@ body.dark-mode {
   background-color: #000;
 }
 
+.dark-mode .page-bookmark-btn:not(.bookmarked) path {
+  fill: rgba(40, 40, 40, 0.75);
+  stroke: rgba(255, 255, 255, 0.78);
+}
+
 .dark-mode #help-overlay {
   background-color: #111;
   color: #fff;

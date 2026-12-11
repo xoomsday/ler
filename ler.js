@@ -45,6 +45,7 @@ let selectedBookIds = new Set();
 let forceSimpleNext = true;
 let activeCoverObjectUrls = [];
 let activeBookmarkThumbUrls = [];
+let currentPageBookmarkTaskId = 0;
 let coverObserver = new IntersectionObserver((entries, observer) => {
   entries.forEach(entry => {
     if (entry.isIntersecting) {
@@ -97,6 +98,7 @@ function showControls() {
   const controls = document.getElementById('reader-controls');
   controls.classList.remove('controls-hidden');
   readerView.classList.add('controls-visible');
+  updatePageBookmarkPositions();
 
   clearTimeout(controlsTimer);
   controlsTimer = setTimeout(hideControls, 3000);
@@ -109,6 +111,7 @@ function hideControls() {
   clearTimeout(controlsTimer);
   controls.classList.add('controls-hidden');
   readerView.classList.remove('controls-visible');
+  updatePageBookmarkPositions();
   if (tocOverlay) {
     tocOverlay.style.display = 'none';
     tocOverlay.dataset.content = '';
@@ -1514,6 +1517,7 @@ async function closeReader() {
 
   elementStyle('reader-view').display = 'none';
   document.getElementById('viewer').innerHTML = '';
+  clearPageBookmarkIndicators();
   // Restore scrolling for the main view
   document.body.style.overflow = '';
   // Restore flex display
@@ -1832,6 +1836,7 @@ async function resetFontSettings() {
 }
 
 function updateTocOverlayPosition() {
+  updatePageBookmarkPositions();
   const tocOverlay = document.getElementById('toc-overlay');
   const controls = document.getElementById('reader-controls');
   if (!tocOverlay || !controls || tocOverlay.style.display === 'none') {
@@ -2267,16 +2272,317 @@ async function gotoCFI(cfi, allowPreempt = false) {
   }
 }
 
-async function addNewBookmark() {
+function getBookmarksForBook(bookId) {
+  return new Promise((resolve, reject) => {
+    if (!db || !bookId) {
+      resolve([]);
+      return;
+    }
+    const trans = db.transaction([STORE_BOOKMARKS_NAME], 'readonly');
+    const store = trans.objectStore(STORE_BOOKMARKS_NAME);
+    const index = store.index('by_bookId');
+    const request = index.getAll(bookId);
+    request.onsuccess = () => resolve(request.result || []);
+    request.onerror = (event) => reject(event.target.error);
+  });
+}
+
+function refreshBookmarksOverlayIfOpen() {
+  const tocOverlay = document.getElementById('toc-overlay');
+  if (tocOverlay && tocOverlay.style.display !== 'none' &&
+      tocOverlay.dataset.content === 'bookmarks') {
+    return generateBookmarksList();
+  }
+}
+
+function clearPageBookmarkIndicators() {
+  ++currentPageBookmarkTaskId;
+  const layer = document.getElementById('page-bookmark-layer');
+  if (layer) {
+    layer.innerHTML = '';
+  }
+}
+
+function updatePageBookmarkPositions() {
+  const readerView = document.getElementById('reader-view');
+  const controls = document.getElementById('reader-controls');
+  const layer = document.getElementById('page-bookmark-layer');
+  if (!readerView || !layer || readerView.style.display === 'none') return;
+
+  const controlsVisible = readerView.classList.contains('controls-visible');
+  const controlsHeight = (controlsVisible && controls) ? controls.offsetHeight : 0;
+  layer.querySelectorAll('.page-bookmark-btn').forEach(btn => {
+    const baseTop = parseFloat(btn.dataset.baseTop) || 0;
+    const slotBottom = parseFloat(btn.dataset.slotBottom) || readerView.clientHeight;
+    const maxTop = Math.max(baseTop, slotBottom - 40);
+    const top = controlsVisible
+      ? Math.min(Math.max(baseTop, controlsHeight), maxTop)
+      : Math.max(0, baseTop);
+    btn.style.top = `${top}px`;
+  });
+}
+
+function getCbzVisiblePageSlots() {
+  const imgs = Array.from(document.querySelectorAll('#viewer img[data-page-index]'));
+  const slots = imgs.map(img => ({
+    type: 'cbz',
+    pageIndex: parseInt(img.dataset.pageIndex, 10),
+    rect: img.getBoundingClientRect(),
+    bookmarks: []
+  })).filter(slot => !Number.isNaN(slot.pageIndex) && slot.rect.width > 0 && slot.rect.height > 0);
+
+  if (slots.length === 0) return [];
+  if (slots.length === 1) {
+    slots[0].side = 'right';
+    return slots;
+  }
+  slots.sort((a, b) => a.rect.left - b.rect.left);
+  slots[0].side = 'left';
+  slots[slots.length - 1].side = 'right';
+  return [slots[0], slots[slots.length - 1]];
+}
+
+function getEpubVisiblePageSlots() {
+  if (!currentRendition || !currentRendition.manager) return [];
+  const loc = currentRendition.currentLocation();
+  if (!loc || !loc.start || !loc.end || !loc.start.cfi || !loc.end.cfi) {
+    return [];
+  }
+  const manager = currentRendition.manager;
+  const layout = manager.layout;
+  const isPrePaginated = Boolean(layout && layout.name === 'pre-paginated');
+  const visible = manager.visible ? manager.visible() : [];
+  const viewerRect = document.getElementById('viewer').getBoundingClientRect();
+  if (viewerRect.width === 0 || viewerRect.height === 0) return [];
+
+  // Two iframe views side by side (pre-paginated spread or adjacent sections)
+  if (visible.length >= 2) {
+    const sections = manager.currentLocation() || [];
+    const mapped = visible.slice(0, 2).map(view => {
+      const sec = sections.find(s => s.index === view.section.index);
+      const rect = (isPrePaginated && view.iframe)
+        ? view.iframe.getBoundingClientRect()
+        : viewerRect;
+      return {
+        type: 'epub',
+        startCfi: sec && sec.mapping ? sec.mapping.start : loc.start.cfi,
+        endCfi: sec && sec.mapping ? sec.mapping.end : loc.end.cfi,
+        rect,
+        bookmarks: []
+      };
+    }).sort((a, b) => a.rect.left - b.rect.left);
+    mapped[0].side = 'left';
+    mapped[1].side = 'right';
+    return mapped;
+  }
+
+  // Single iframe view laid out as a 2-column reflowable spread
+  if (visible.length === 1 && layout && layout.divisor === 2 &&
+      !isPrePaginated && manager.mapping && manager.container) {
+    const view = visible[0];
+    const container = manager.container.getBoundingClientRect();
+    const position = view.position();
+    const isRtl = manager.settings && manager.settings.direction === 'rtl';
+    let start;
+    let end;
+    if (isRtl) {
+      const pageWidth = Math.min(Math.abs(container.right - position.left), layout.width);
+      end = position.width - (position.right - container.right);
+      start = end - pageWidth;
+    } else {
+      const pageWidth = Math.min(position.right - container.left, layout.width);
+      start = container.left - position.left;
+      end = start + pageWidth;
+    }
+
+    if (end - start > layout.columnWidth + 1) {
+      const mid = start + layout.pageWidth;
+      const leftMap = manager.mapping.page(view.contents, view.section.cfiBase, start, mid);
+      const rightMap = manager.mapping.page(view.contents, view.section.cfiBase, mid, end);
+      const halfWidth = viewerRect.width / 2;
+      const leftRect = {
+        left: viewerRect.left,
+        right: viewerRect.left + halfWidth,
+        top: viewerRect.top,
+        bottom: viewerRect.bottom
+      };
+      const rightRect = {
+        left: viewerRect.left + halfWidth,
+        right: viewerRect.right,
+        top: viewerRect.top,
+        bottom: viewerRect.bottom
+      };
+      const slots = [];
+      if (leftMap && leftMap.start && leftMap.end) {
+        slots.push({
+          type: 'epub',
+          side: 'left',
+          startCfi: leftMap.start,
+          endCfi: leftMap.end,
+          rect: leftRect,
+          bookmarks: []
+        });
+      }
+      if (rightMap && rightMap.start && rightMap.end &&
+          (!leftMap || rightMap.start !== leftMap.start || rightMap.end !== leftMap.end)) {
+        slots.push({
+          type: 'epub',
+          side: 'right',
+          startCfi: rightMap.start,
+          endCfi: rightMap.end,
+          rect: rightRect,
+          bookmarks: []
+        });
+      }
+      if (slots.length > 0) {
+        return slots;
+      }
+    }
+  }
+
+  // Single visible page
+  const singleRect = (isPrePaginated && visible.length === 1 && visible[0].iframe)
+    ? visible[0].iframe.getBoundingClientRect()
+    : viewerRect;
+  return [{
+    type: 'epub',
+    side: 'right',
+    startCfi: loc.start.cfi,
+    endCfi: loc.end.cfi,
+    rect: singleRect,
+    bookmarks: []
+  }];
+}
+
+function assignBookmarksToSlots(slots, bookmarks) {
+  if (currentBookType === 'cbz') {
+    bookmarks.forEach(bookmark => {
+      const pageNum = parseInt(bookmark.cfi, 10);
+      if (Number.isNaN(pageNum)) return;
+      const match = slots.find(slot => slot.pageIndex === pageNum);
+      if (match) match.bookmarks.push(bookmark);
+    });
+    return;
+  }
+
+  const cfiCompare = currentRendition && currentRendition.epubcfi;
+  if (!cfiCompare) return;
+  bookmarks.forEach(bookmark => {
+    if (!bookmark.cfi) return;
+    let matchedSlot = null;
+    for (const slot of slots) {
+      try {
+        if (cfiCompare.compare(bookmark.cfi, slot.startCfi) >= 0 &&
+            cfiCompare.compare(bookmark.cfi, slot.endCfi) <= 0) {
+          matchedSlot = slot;
+          break;
+        }
+      } catch (e) {
+        // Ignore uncomparable CFI
+      }
+    }
+    if (!matchedSlot && isCfiOnCurrentPage(bookmark.cfi) && slots.length > 0) {
+      const leadSide = currentBookDirection === 'rtl' ? 'right' : 'left';
+      matchedSlot = slots.find(s => s.side === leadSide) || slots[0];
+    }
+    if (matchedSlot) {
+      matchedSlot.bookmarks.push(bookmark);
+    }
+  });
+}
+
+async function updatePageBookmarkIndicators() {
+  const layer = document.getElementById('page-bookmark-layer');
+  const readerView = document.getElementById('reader-view');
+  if (!layer || !readerView || !currentBookId || readerView.style.display === 'none') {
+    return;
+  }
+
+  const taskId = ++currentPageBookmarkTaskId;
+  let bookmarks;
+  try {
+    bookmarks = await getBookmarksForBook(currentBookId);
+  } catch (e) {
+    console.error('Error loading bookmarks for page indicator:', e);
+    return;
+  }
+  if (taskId !== currentPageBookmarkTaskId || readerView.style.display === 'none') {
+    return;
+  }
+
+  const slots = currentBookType === 'cbz'
+    ? getCbzVisiblePageSlots()
+    : getEpubVisiblePageSlots();
+  assignBookmarksToSlots(slots, bookmarks);
+
+  const readerRect = readerView.getBoundingClientRect();
+  layer.innerHTML = '';
+
+  slots.forEach(slot => {
+    const isBookmarked = slot.bookmarks.length > 0;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'page-bookmark-btn' + (isBookmarked ? ' bookmarked' : '');
+    btn.dataset.side = slot.side;
+    if (slot.type === 'cbz') {
+      btn.dataset.pageIndex = slot.pageIndex;
+    }
+    btn.dataset.baseTop = (slot.rect.top - readerRect.top).toString();
+    btn.dataset.slotBottom = (slot.rect.bottom - readerRect.top).toString();
+    btn.setAttribute('aria-pressed', isBookmarked ? 'true' : 'false');
+
+    const pageSuffix = slot.type === 'cbz' ? ` (Page ${slot.pageIndex + 1})` : '';
+    const label = (isBookmarked ? 'Remove bookmark' : 'Add bookmark') + pageSuffix;
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+
+    if (slot.side === 'left') {
+      btn.style.left = `${Math.max(0, slot.rect.left - readerRect.left)}px`;
+    } else {
+      btn.style.right = `${Math.max(0, readerRect.right - slot.rect.right)}px`;
+    }
+
+    btn.innerHTML = '<svg viewBox="0 0 24 32" aria-hidden="true"><path d="M3 0 H21 V30 L12 22.5 L3 30 Z"/></svg>';
+
+    btn.addEventListener('mouseenter', resetControlsTimerIfActive);
+    btn.addEventListener('mousemove', resetControlsTimerIfActive);
+    btn.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+    btn.addEventListener('touchend', (e) => e.stopPropagation());
+    btn.addEventListener('click', async (event) => {
+      event.stopPropagation();
+      if (isBookmarked) {
+        await deleteBookmarksByIds(slot.bookmarks.map(b => b.id));
+      } else if (slot.type === 'cbz') {
+        await addNewBookmark({ page: slot.pageIndex });
+      } else {
+        await addNewBookmark({ startCfi: slot.startCfi, endCfi: slot.endCfi });
+      }
+      await refreshBookmarksOverlayIfOpen();
+    });
+
+    layer.appendChild(btn);
+  });
+
+  updatePageBookmarkPositions();
+}
+
+async function addNewBookmark(target = null) {
   if (!currentBookId) return;
 
   const isCbz = currentBookType === 'cbz';
   let startCfi;
   let endCfi = null;
+  let targetPage = currentComicPage;
 
   if (isCbz) {
     if (comicBookPages.length === 0) return;
-    startCfi = currentComicPage.toString();
+    if (target && typeof target.page === 'number') {
+      targetPage = target.page;
+    }
+    startCfi = targetPage.toString();
+  } else if (target && target.startCfi && target.endCfi) {
+    startCfi = target.startCfi;
+    endCfi = target.endCfi;
   } else {
     if (!currentRendition) return;
     const location = currentRendition.currentLocation();
@@ -2314,7 +2620,7 @@ async function addNewBookmark() {
 
   let textSnippet = "Bookmark"; // Default text
   if (isCbz) {
-    textSnippet = `Page ${currentComicPage + 1}`;
+    textSnippet = `Page ${targetPage + 1}`;
   } else {
     try {
       const startRange = await currentBook.getRange(startCfi);
@@ -2348,22 +2654,58 @@ async function addNewBookmark() {
   store.add(newBookmark);
 
   return new Promise((resolve, reject) => {
-    transaction.oncomplete = resolve;
+    transaction.oncomplete = () => {
+      updatePageBookmarkIndicators();
+      resolve();
+    };
+    transaction.onerror = event => reject(event.target.error);
+  });
+}
+
+async function deleteBookmarksByIds(bookmarkIds) {
+  if (!currentBookId || !bookmarkIds || bookmarkIds.length === 0) return;
+
+  const transaction = db.transaction([STORE_BOOKMARKS_NAME], 'readwrite');
+  const store = transaction.objectStore(STORE_BOOKMARKS_NAME);
+  bookmarkIds.forEach(id => store.delete(id));
+
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => {
+      updatePageBookmarkIndicators();
+      resolve();
+    };
     transaction.onerror = event => reject(event.target.error);
   });
 }
 
 async function deleteBookmark(bookmarkId) {
+  return deleteBookmarksByIds([bookmarkId]);
+}
+
+async function removeCurrentBookmarks() {
   if (!currentBookId) return;
+  const bookmarks = await getBookmarksForBook(currentBookId);
+  let idsToDelete = [];
 
-  const transaction = db.transaction([STORE_BOOKMARKS_NAME], 'readwrite');
-  const store = transaction.objectStore(STORE_BOOKMARKS_NAME);
-  store.delete(bookmarkId);
+  if (currentBookType === 'cbz') {
+    if (comicBookPages.length === 0) return;
+    const startPage = currentComicPage;
+    const endPage = currentComicPage + Math.max(pagesCurrentlyDisplayed, 1) - 1;
+    idsToDelete = bookmarks
+      .filter(b => {
+        const pageNum = parseInt(b.cfi, 10);
+        return !Number.isNaN(pageNum) && pageNum >= startPage && pageNum <= endPage;
+      })
+      .map(b => b.id);
+  } else {
+    idsToDelete = bookmarks
+      .filter(b => isCfiOnCurrentPage(b.cfi))
+      .map(b => b.id);
+  }
 
-  return new Promise((resolve, reject) => {
-    transaction.oncomplete = resolve;
-    transaction.onerror = event => reject(event.target.error);
-  });
+  if (idsToDelete.length > 0) {
+    await deleteBookmarksByIds(idsToDelete);
+  }
 }
 
 let isNavigating = false;
@@ -2513,7 +2855,12 @@ async function handleEpubKeyPress(event) {
     toggleToc();
     break;
   case 'b':
-    addNewBookmark();
+    await addNewBookmark();
+    await refreshBookmarksOverlayIfOpen();
+    break;
+  case 'B':
+    await removeCurrentBookmarks();
+    await refreshBookmarksOverlayIfOpen();
     break;
   case '.':
     toggleControls();
@@ -2558,9 +2905,11 @@ async function handleCbzKeyPress(event) {
     break;
   case 'b':
     await addNewBookmark();
-    if (document.getElementById('toc-overlay').dataset.content === 'bookmarks') {
-      await generateBookmarksList();
-    }
+    await refreshBookmarksOverlayIfOpen();
+    break;
+  case 'B':
+    await removeCurrentBookmarks();
+    await refreshBookmarksOverlayIfOpen();
     break;
   case '.':
     toggleControls();
@@ -2594,6 +2943,7 @@ function generateHelpContent(bookType) {
       { key: 's', description: 'Toggle split/rejoin for current page' },
       { key: 'm', description: 'Toggle Bookmarks' },
       { key: 'b', description: 'Add bookmark' },
+      { key: 'B', description: 'Remove bookmark' },
       { key: '?', description: 'Show/hide this help' }
     ];
   } else { // epub
@@ -2605,7 +2955,8 @@ function generateHelpContent(bookType) {
       { key: 'f', description: 'Toggle font (serif/sans-serif)' },
       { key: 'd', description: 'Toggle dark mode' },
       { key: 'm', description: 'Toggle TOC/Bookmark' },
-      { key: 'b', description: 'Add/remove bookmark' },
+      { key: 'b', description: 'Add bookmark' },
+      { key: 'B', description: 'Remove bookmark' },
       { key: '?', description: 'Show/hide this help' }
     ];
   }
@@ -4357,9 +4708,10 @@ async function displayComicPage(pageNumber, alignToSpread = false) {
     viewer.style.display = 'flex'; // Use flexbox for layout
     const fragment = document.createDocumentFragment();
     const imageElements = [];
-    imageUrls.forEach(url => {
+    imageUrls.forEach((url, index) => {
       const img = document.createElement('img');
       img.src = url;
+      img.dataset.pageIndex = targetPage + index;
       img.style.objectFit = 'contain';
       img.style.maxHeight = '100%'; // Keep this to handle edge cases
       img.onload = () => URL.revokeObjectURL(url); // Revoke on load
@@ -4401,6 +4753,7 @@ async function displayComicPage(pageNumber, alignToSpread = false) {
       viewer.appendChild(fragment);
     }
 
+    updatePageBookmarkIndicators();
     await saveLastLocation();
   } finally {
     if (taskId === currentCbzTaskId) {
@@ -4565,6 +4918,7 @@ function openRendition(bookData, metadata) {
         }
         saveLastLocation();
       }
+      updatePageBookmarkIndicators();
     });
 
     currentRendition.on('rendered', (section, renderedView) => {

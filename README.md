@@ -117,7 +117,10 @@ the browser's IndexedDB.
       `epub.js` library.
     *   **Table of Contents (TOC) & Bookmarking**: Create, delete, and
       navigate to bookmarks in both EPUB (with text snippets) and CBZ
-      (with page labels and live page thumbnails) views. For EPUBs, a
+      (with page labels and live page thumbnails) views. A clickable
+      ribbon icon at the top outer corner of each visible page (top-left
+      on the left page and top-right on the right page in spreads)
+      indicates bookmarked pages and toggles them directly. For EPUBs, a
       unified overlay lets you switch between TOC and Bookmarks without
       closing the drawer.
     *   **Immersive Reader Interface**:
@@ -160,12 +163,14 @@ the browser's IndexedDB.
             *   `d`: Toggle **d**ark mode.
             *   `m`: Toggle TOC/**m**enu overlay.
             *   `b`: Add **b**ookmark at current location.
+            *   `B`: Remove **b**ookmark(s) on the current screen.
         *   **For Comic Reader**:
             *   `d`: Toggle reading **d**irection (LTR/RTL).
             *   `s`: **S**plit a two-page spread into single pages, or
               rejoin a previously split page.
             *   `m`: Toggle Bookmarks overlay.
             *   `b`: Add **b**ookmark at current page.
+            *   `B`: Remove **b**ookmark(s) on the current screen.
     *   **Interactive Content**: The main content area of the book is
       fully interactive, allowing you to click on hyperlinks within
       the EPUB text (e.g., in a table of contents page).
