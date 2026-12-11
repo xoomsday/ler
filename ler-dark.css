@@ -88,9 +88,18 @@ body.dark-mode {
   background-color: #000;
 }
 
-.dark-mode .page-bookmark-btn:not(.bookmarked) path {
-  fill: rgba(40, 40, 40, 0.75);
+.dark-mode .page-bookmark-btn .dog-ear-flap {
+  fill: rgba(40, 40, 40, 0.78);
   stroke: rgba(255, 255, 255, 0.78);
+}
+
+.dark-mode .page-bookmark-btn.bookmarked .dog-ear-cutout {
+  fill: #000;
+}
+
+.dark-mode .page-bookmark-btn.bookmarked .dog-ear-flap {
+  fill: #d93025;
+  stroke: #ff8a80;
 }
 
 .dark-mode #help-overlay {

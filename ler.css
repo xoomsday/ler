@@ -790,39 +790,59 @@ h1 {
   pointer-events: auto;
   background: transparent;
   border: none;
-  padding: 0 4px 6px 4px;
+  padding: 0;
   margin: 0;
-  width: 32px;
+  width: 40px;
   height: 40px;
   cursor: pointer;
   display: flex;
-  align-items: flex-start;
-  justify-content: center;
+  align-items: flex-end;
+  justify-content: flex-end;
   opacity: 0;
-  transition: opacity 0.25s ease-in-out, top 0.2s ease-out;
+  transition: opacity 0.25s ease-in-out;
   -webkit-tap-highlight-color: transparent;
 }
 
-.page-bookmark-btn svg {
-  width: 22px;
-  height: 30px;
-  display: block;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+.page-bookmark-btn[data-side="left"] {
+  justify-content: flex-start;
 }
 
-.page-bookmark-btn path {
-  fill: rgba(255, 255, 255, 0.75);
-  stroke: rgba(0, 0, 0, 0.6);
-  stroke-width: 1.75;
+.page-bookmark-btn svg {
+  width: 28px;
+  height: 28px;
+  display: block;
+}
+
+.page-bookmark-btn[data-side="left"] svg {
+  transform: scaleX(-1);
+}
+
+.page-bookmark-btn .dog-ear-cutout {
+  fill: transparent;
+}
+
+.page-bookmark-btn .dog-ear-flap {
+  fill: rgba(255, 255, 255, 0.78);
+  stroke: rgba(0, 0, 0, 0.55);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 2;
+  stroke-linejoin: round;
 }
 
 .page-bookmark-btn.bookmarked {
-  opacity: 0.92;
+  opacity: 0.95;
 }
 
-.page-bookmark-btn.bookmarked path {
+.page-bookmark-btn.bookmarked .dog-ear-cutout {
+  fill: #fff;
+}
+
+.page-bookmark-btn.bookmarked .dog-ear-flap {
   fill: #d93025;
-  stroke: #fff;
+  stroke: #a52019;
+  stroke-width: 1;
+  stroke-dasharray: none;
+  filter: drop-shadow(-1px -1px 2px rgba(0, 0, 0, 0.35));
 }
 
 #reader-view.controls-visible .page-bookmark-btn,

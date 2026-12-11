@@ -118,11 +118,11 @@ the browser's IndexedDB.
     *   **Table of Contents (TOC) & Bookmarking**: Create, delete, and
       navigate to bookmarks in both EPUB (with text snippets) and CBZ
       (with page labels and live page thumbnails) views. A clickable
-      ribbon icon at the top outer corner of each visible page (top-left
-      on the left page and top-right on the right page in spreads)
-      indicates bookmarked pages and toggles them directly. For EPUBs, a
-      unified overlay lets you switch between TOC and Bookmarks without
-      closing the drawer.
+      dog-ear icon at the bottom outer corner of each visible page
+      (bottom-left on the left page and bottom-right on the right page
+      in spreads) indicates bookmarked pages and toggles them directly.
+      For EPUBs, a unified overlay lets you switch between TOC and
+      Bookmarks without closing the drawer.
     *   **Immersive Reader Interface**:
         *   **Auto-Hiding Controls**: To minimize distractions, the top
           control bar and the side page-turn buttons automatically fade

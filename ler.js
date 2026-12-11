@@ -98,7 +98,6 @@ function showControls() {
   const controls = document.getElementById('reader-controls');
   controls.classList.remove('controls-hidden');
   readerView.classList.add('controls-visible');
-  updatePageBookmarkPositions();
 
   clearTimeout(controlsTimer);
   controlsTimer = setTimeout(hideControls, 3000);
@@ -111,7 +110,6 @@ function hideControls() {
   clearTimeout(controlsTimer);
   controls.classList.add('controls-hidden');
   readerView.classList.remove('controls-visible');
-  updatePageBookmarkPositions();
   if (tocOverlay) {
     tocOverlay.style.display = 'none';
     tocOverlay.dataset.content = '';
@@ -1836,7 +1834,6 @@ async function resetFontSettings() {
 }
 
 function updateTocOverlayPosition() {
-  updatePageBookmarkPositions();
   const tocOverlay = document.getElementById('toc-overlay');
   const controls = document.getElementById('reader-controls');
   if (!tocOverlay || !controls || tocOverlay.style.display === 'none') {
@@ -2303,25 +2300,6 @@ function clearPageBookmarkIndicators() {
   }
 }
 
-function updatePageBookmarkPositions() {
-  const readerView = document.getElementById('reader-view');
-  const controls = document.getElementById('reader-controls');
-  const layer = document.getElementById('page-bookmark-layer');
-  if (!readerView || !layer || readerView.style.display === 'none') return;
-
-  const controlsVisible = readerView.classList.contains('controls-visible');
-  const controlsHeight = (controlsVisible && controls) ? controls.offsetHeight : 0;
-  layer.querySelectorAll('.page-bookmark-btn').forEach(btn => {
-    const baseTop = parseFloat(btn.dataset.baseTop) || 0;
-    const slotBottom = parseFloat(btn.dataset.slotBottom) || readerView.clientHeight;
-    const maxTop = Math.max(baseTop, slotBottom - 40);
-    const top = controlsVisible
-      ? Math.min(Math.max(baseTop, controlsHeight), maxTop)
-      : Math.max(0, baseTop);
-    btn.style.top = `${top}px`;
-  });
-}
-
 function getCbzVisiblePageSlots() {
   const imgs = Array.from(document.querySelectorAll('#viewer img[data-page-index]'));
   const slots = imgs.map(img => ({
@@ -2527,8 +2505,6 @@ async function updatePageBookmarkIndicators() {
     if (slot.type === 'cbz') {
       btn.dataset.pageIndex = slot.pageIndex;
     }
-    btn.dataset.baseTop = (slot.rect.top - readerRect.top).toString();
-    btn.dataset.slotBottom = (slot.rect.bottom - readerRect.top).toString();
     btn.setAttribute('aria-pressed', isBookmarked ? 'true' : 'false');
 
     const pageSuffix = slot.type === 'cbz' ? ` (Page ${slot.pageIndex + 1})` : '';
@@ -2536,13 +2512,17 @@ async function updatePageBookmarkIndicators() {
     btn.title = label;
     btn.setAttribute('aria-label', label);
 
+    btn.style.bottom = `${Math.max(0, readerRect.bottom - slot.rect.bottom)}px`;
     if (slot.side === 'left') {
       btn.style.left = `${Math.max(0, slot.rect.left - readerRect.left)}px`;
     } else {
       btn.style.right = `${Math.max(0, readerRect.right - slot.rect.right)}px`;
     }
 
-    btn.innerHTML = '<svg viewBox="0 0 24 32" aria-hidden="true"><path d="M3 0 H21 V30 L12 22.5 L3 30 Z"/></svg>';
+    btn.innerHTML = '<svg viewBox="0 0 32 32" aria-hidden="true">' +
+      '<path class="dog-ear-cutout" d="M32 4 L32 32 L4 32 Z"/>' +
+      '<path class="dog-ear-flap" d="M4 32 L4 4 L32 4 Z"/>' +
+      '</svg>';
 
     btn.addEventListener('mouseenter', resetControlsTimerIfActive);
     btn.addEventListener('mousemove', resetControlsTimerIfActive);
@@ -2562,8 +2542,6 @@ async function updatePageBookmarkIndicators() {
 
     layer.appendChild(btn);
   });
-
-  updatePageBookmarkPositions();
 }
 
 async function addNewBookmark(target = null) {
