@@ -2400,16 +2400,16 @@ function getCbzVisiblePageSlots() {
   const slots = imgs.map(img => ({
     type: 'cbz',
     pageIndex: parseInt(img.dataset.pageIndex, 10),
-    rect: img.getBoundingClientRect(),
+    leftPos: img.getBoundingClientRect().left,
     bookmarks: []
-  })).filter(slot => !Number.isNaN(slot.pageIndex) && slot.rect.width > 0 && slot.rect.height > 0);
+  })).filter(slot => !Number.isNaN(slot.pageIndex));
 
   if (slots.length === 0) return [];
   if (slots.length === 1) {
     slots[0].side = 'right';
     return slots;
   }
-  slots.sort((a, b) => a.rect.left - b.rect.left);
+  slots.sort((a, b) => a.leftPos - b.leftPos);
   slots[0].side = 'left';
   slots[slots.length - 1].side = 'right';
   return [slots[0], slots[slots.length - 1]];
@@ -2425,25 +2425,20 @@ function getEpubVisiblePageSlots() {
   const layout = manager.layout;
   const isPrePaginated = Boolean(layout && layout.name === 'pre-paginated');
   const visible = manager.visible ? manager.visible() : [];
-  const viewerRect = document.getElementById('viewer').getBoundingClientRect();
-  if (viewerRect.width === 0 || viewerRect.height === 0) return [];
 
   // Two iframe views side by side (pre-paginated spread or adjacent sections)
   if (visible.length >= 2) {
     const sections = manager.currentLocation() || [];
     const mapped = visible.slice(0, 2).map(view => {
       const sec = sections.find(s => s.index === view.section.index);
-      const rect = (isPrePaginated && view.iframe)
-        ? view.iframe.getBoundingClientRect()
-        : viewerRect;
       return {
         type: 'epub',
         startCfi: sec && sec.mapping ? sec.mapping.start : loc.start.cfi,
         endCfi: sec && sec.mapping ? sec.mapping.end : loc.end.cfi,
-        rect,
+        leftPos: view.iframe ? view.iframe.getBoundingClientRect().left : 0,
         bookmarks: []
       };
-    }).sort((a, b) => a.rect.left - b.rect.left);
+    }).sort((a, b) => a.leftPos - b.leftPos);
     mapped[0].side = 'left';
     mapped[1].side = 'right';
     return mapped;
@@ -2472,19 +2467,6 @@ function getEpubVisiblePageSlots() {
       const mid = start + layout.pageWidth;
       const leftMap = manager.mapping.page(view.contents, view.section.cfiBase, start, mid);
       const rightMap = manager.mapping.page(view.contents, view.section.cfiBase, mid, end);
-      const halfWidth = viewerRect.width / 2;
-      const leftRect = {
-        left: viewerRect.left,
-        right: viewerRect.left + halfWidth,
-        top: viewerRect.top,
-        bottom: viewerRect.bottom
-      };
-      const rightRect = {
-        left: viewerRect.left + halfWidth,
-        right: viewerRect.right,
-        top: viewerRect.top,
-        bottom: viewerRect.bottom
-      };
       const slots = [];
       if (leftMap && leftMap.start && leftMap.end) {
         slots.push({
@@ -2492,7 +2474,6 @@ function getEpubVisiblePageSlots() {
           side: 'left',
           startCfi: leftMap.start,
           endCfi: leftMap.end,
-          rect: leftRect,
           bookmarks: []
         });
       }
@@ -2503,7 +2484,6 @@ function getEpubVisiblePageSlots() {
           side: 'right',
           startCfi: rightMap.start,
           endCfi: rightMap.end,
-          rect: rightRect,
           bookmarks: []
         });
       }
@@ -2514,15 +2494,11 @@ function getEpubVisiblePageSlots() {
   }
 
   // Single visible page
-  const singleRect = (isPrePaginated && visible.length === 1 && visible[0].iframe)
-    ? visible[0].iframe.getBoundingClientRect()
-    : viewerRect;
   return [{
     type: 'epub',
     side: 'right',
     startCfi: loc.start.cfi,
     endCfi: loc.end.cfi,
-    rect: singleRect,
     bookmarks: []
   }];
 }
@@ -2588,7 +2564,6 @@ async function updatePageBookmarkIndicators() {
     : getEpubVisiblePageSlots();
   assignBookmarksToSlots(slots, bookmarks);
 
-  const readerRect = readerView.getBoundingClientRect();
   layer.innerHTML = '';
 
   slots.forEach(slot => {
@@ -2606,13 +2581,6 @@ async function updatePageBookmarkIndicators() {
     const label = (isBookmarked ? 'Remove bookmark' : 'Add bookmark') + pageSuffix;
     btn.title = label;
     btn.setAttribute('aria-label', label);
-
-    btn.style.bottom = `${Math.max(0, readerRect.bottom - slot.rect.bottom)}px`;
-    if (slot.side === 'left') {
-      btn.style.left = `${Math.max(0, slot.rect.left - readerRect.left)}px`;
-    } else {
-      btn.style.right = `${Math.max(0, readerRect.right - slot.rect.right)}px`;
-    }
 
     btn.innerHTML = '<svg viewBox="0 0 32 32" aria-hidden="true">' +
       '<path class="dog-ear-cutout" d="M32 4 L32 32 L4 32 Z"/>' +

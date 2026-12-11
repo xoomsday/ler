@@ -841,6 +841,8 @@ h1 {
 
 .page-bookmark-btn {
   position: absolute;
+  bottom: 0;
+  right: 0;
   pointer-events: auto;
   background: transparent;
   border: none;
@@ -858,6 +860,8 @@ h1 {
 }
 
 .page-bookmark-btn[data-side="left"] {
+  left: 0;
+  right: auto;
   justify-content: flex-start;
 }
 
