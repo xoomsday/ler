@@ -1,4 +1,4 @@
-const CACHE_SERIAL = '51';
+const CACHE_SERIAL = '52';
 const CACHE_BASE = 'ler-cache-';
 const CACHE_NAME = CACHE_BASE + CACHE_SERIAL;
 
@@ -9,7 +9,15 @@ const assetsToCache = [
   './ler-dark.css',
   './ler.js',
   './jszip.min.js',
-  './epub.min.js',
+  './foliate-js/view.js',
+  './foliate-js/epub.js',
+  './foliate-js/epubcfi.js',
+  './foliate-js/paginator.js',
+  './foliate-js/fixed-layout.js',
+  './foliate-js/progress.js',
+  './foliate-js/overlayer.js',
+  './foliate-js/text-walker.js',
+  './foliate-js/vendor/zip.js',
   './LER.svg',
   './manifest.json'
 ];

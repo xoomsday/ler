@@ -91,15 +91,10 @@ the browser's IndexedDB.
     *   **Remembers Your Place**: The application automatically saves
       your last reading position on every page turn and returns you to
       it when you reopen a book.
-    *   **Enhanced Navigation (EPUB)**:
-        *   **Navigation Lock**: Prevents race conditions during rapid
-          navigation.
-        *   **Performance Optimized**: Suppresses redundant IndexedDB
-          writes during multi-step navigation (e.g., slider jumps).
-        *   **High Accuracy**: Bidirectional correction ensures jumps
-          land exactly on the target page.
-        *   **Robust Section Transitions**: Specialized handling for
-          chapter boundaries to overcome library limitations.
+    *   **EPUB Navigation**: Direct CFI, TOC, and fraction-based jumping
+        via `foliate-js`, with RTL, `vertical-rl`, and pre-paginated
+        spread support and automatic position preservation across window
+        resizes.
     *   **Per-Book Display Settings**:
         *   **For EPUBs**: Font size, line height, and font face
           (serif/sans-serif) are saved for each book individually. Newly
@@ -114,7 +109,7 @@ the browser's IndexedDB.
       dark theme for comfortable night reading. The setting is saved
       globally.
     *   **EPUB Rendering**: Opens and displays EPUB files using the
-      `epub.js` library.
+      `foliate-js` library.
     *   **Table of Contents (TOC) & Bookmarking**: Create, delete, and
       navigate to bookmarks in both EPUB (with text snippets) and CBZ
       (with page labels and live page thumbnails) views. A clickable
@@ -252,4 +247,4 @@ libraries and APIs.
 *   **Frontend**: Vanilla JavaScript (ES6+), HTML5, CSS3
 *   **Storage**: IndexedDB for storing EPUB file data.
 *   **PWA**: Service Worker for offline capabilities.
-*   **Core Library**: `epub.js` for EPUB parsing and rendering.
+*   **Core Library**: `foliate-js` for EPUB parsing and rendering.
