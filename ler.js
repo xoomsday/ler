@@ -208,6 +208,10 @@ function removeMouseHandlers(element) {
   element.removeEventListener('mousemove', handleMouseMove);
 }
 
+const SWIPE_MIN_DISTANCE = 40;
+const SWIPE_MAX_DURATION_MS = 800;
+const SWIPE_AXIS_RATIO = 1.2;
+
 function handleContentTouchStart(event) {
   markTouchInteraction();
   if (event.touches && event.touches.length === 1) {
@@ -215,11 +219,17 @@ function handleContentTouchStart(event) {
     touchStartPos = {
       x: touch.clientX,
       y: touch.clientY,
+      screenX: touch.screenX,
+      screenY: touch.screenY,
       time: Date.now()
     };
   } else {
     touchStartPos = null;
   }
+}
+
+function handleContentTouchCancel() {
+  touchStartPos = null;
 }
 
 function handleContentTouchEnd(event, iframeElement = null) {
@@ -237,8 +247,34 @@ function handleContentTouchEnd(event, iframeElement = null) {
   const touch = event.changedTouches[0];
   const dx = Math.abs(touch.clientX - touchStartPos.x);
   const dy = Math.abs(touch.clientY - touchStartPos.y);
+  const swipeDx = touch.screenX - touchStartPos.screenX;
+  const swipeDy = touch.screenY - touchStartPos.screenY;
   const dt = Date.now() - touchStartPos.time;
   touchStartPos = null;
+
+  const hasActiveBook = currentBookType === 'cbz'
+    ? comicBookPages.length > 0
+    : Boolean(currentView);
+  if (hasActiveBook && !isReaderMenuOpen()) {
+    const absSwipeDx = Math.abs(swipeDx);
+    const absSwipeDy = Math.abs(swipeDy);
+    const isZoomed = Boolean(window.visualViewport && window.visualViewport.scale > 1.01);
+    const doc = event.target ? event.target.ownerDocument : document;
+    const selection = doc && doc.getSelection ? doc.getSelection() : window.getSelection();
+    const hasSelection = Boolean(selection && selection.toString().length > 0);
+    if (!isZoomed && !hasSelection &&
+        dt <= SWIPE_MAX_DURATION_MS &&
+        absSwipeDx >= SWIPE_MIN_DISTANCE &&
+        absSwipeDx > absSwipeDy * SWIPE_AXIS_RATIO) {
+      const goNext = currentBookDirection === 'rtl' ? swipeDx > 0 : swipeDx < 0;
+      if (goNext) {
+        nextPage();
+      } else {
+        prevPage();
+      }
+      return;
+    }
+  }
 
   // Ignore swipes, drags, or long presses
   if (dx > 15 || dy > 15 || dt > 500) {
@@ -883,6 +919,7 @@ window.addEventListener('load', async () => {
   const viewer = document.getElementById('viewer');
   viewer.addEventListener('touchstart', handleContentTouchStart, { passive: true });
   viewer.addEventListener('touchend', (event) => handleContentTouchEnd(event));
+  viewer.addEventListener('touchcancel', handleContentTouchCancel);
   viewer.addEventListener('click', handleContentMouseClick);
 
   const readerControls = document.getElementById('reader-controls');
@@ -5158,6 +5195,7 @@ async function openRendition(bookData, metadata) {
     }
     doc.addEventListener('touchstart', handleContentTouchStart, { passive: true });
     doc.addEventListener('touchend', (event) => handleContentTouchEnd(event, iframeEl));
+    doc.addEventListener('touchcancel', handleContentTouchCancel);
     doc.addEventListener('click', handleContentMouseClick);
   });
 

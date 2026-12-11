@@ -178,6 +178,9 @@ the browser's IndexedDB.
         *   Click or tap the thumb-sized `‹` and `›` buttons on the left
           and right edges of the screen to turn pages without opening
           the top control bar.
+        *   On touch devices, swipe horizontally to turn pages matching
+          the book's reading direction (right-to-left to advance in LTR
+          books; left-to-right to advance in RTL books).
         *   Move the mouse, click on the book's main content area with a
           mouse, or tap near the top edge (top 1/5) of the screen on
           touch devices (but not on a link) to show the navigation
