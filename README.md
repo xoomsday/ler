@@ -100,7 +100,11 @@ the browser's IndexedDB.
           (serif/sans-serif) are saved for each book individually. Newly
           opened EPUBs automatically adopt the majority display settings
           from already-configured books on your bookshelf, matching your
-          preferred scale and device resolution.
+          preferred scale and device resolution. A compact `⚙` menu in
+          the reader toolbar also provides per-book overrides for page
+          direction (Auto/LTR/RTL), writing mode (Auto/Horizontal/Vertical),
+          and alignment reset (start) for poorly formatted EPUBs (not
+          copied to other books).
         *   **For Comics**: The user's preferred reading direction and
           any manual spread overrides ("splits") are saved for each
           comic individually.

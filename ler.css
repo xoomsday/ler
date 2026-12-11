@@ -671,6 +671,37 @@ h1 {
   font-family: serif;
 }
 
+#epub-layout-toggle.active {
+  background-color: #e6f2ff;
+  color: #0b5394;
+}
+
+#epub-layout-options {
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 220px;
+  z-index: 6;
+}
+
+#epub-layout-options label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75em;
+  padding: 8px 12px;
+  font-size: 0.9em;
+  white-space: nowrap;
+}
+
+#epub-layout-options label.epub-layout-checkbox {
+  justify-content: flex-start;
+  cursor: pointer;
+}
+
+#epub-layout-options.fixed-layout .reflowable-only {
+  display: none;
+}
+
 
 #reader-view {
   position: fixed;
@@ -975,6 +1006,7 @@ h1 {
 }
 
 .comic-mode .control-pill,
+.comic-mode #epub-layout-menu,
 .comic-mode #toc-button,
 .comic-mode #tts-pill {
   display: none;

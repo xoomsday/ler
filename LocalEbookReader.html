@@ -81,7 +81,7 @@
       <div style="display: inline; position: absolute;
                   font-size: 8pt;
                   right: 2px; top: 0; opacity: 0.3"
-           id="dateStamp">20261211.0848</div>
+           id="dateStamp">20261211.1326</div>
       </div>
     <div id="book-grid">
       <div id="infinite-scroll-trigger"></div>
@@ -120,6 +120,35 @@
           </div>
           <div class="control-pill">
             <button id="font-toggle">A</button>
+          </div>
+          <div class="filter-dropdown" id="epub-layout-menu">
+            <div class="control-pill">
+              <button id="epub-layout-toggle" type="button"
+                      title="Layout overrides" aria-label="Layout overrides"
+                      aria-haspopup="true" aria-expanded="false">⚙</button>
+            </div>
+            <div class="filter-options" id="epub-layout-options">
+              <label>
+                <span>Page direction</span>
+                <select id="epub-direction-override">
+                  <option value="">Auto</option>
+                  <option value="ltr">LTR</option>
+                  <option value="rtl">RTL</option>
+                </select>
+              </label>
+              <label class="reflowable-only">
+                <span>Writing mode</span>
+                <select id="epub-writing-mode-override">
+                  <option value="">Auto</option>
+                  <option value="horizontal-tb">Horizontal</option>
+                  <option value="vertical-rl">Vertical (RL)</option>
+                </select>
+              </label>
+              <label class="reflowable-only epub-layout-checkbox">
+                <input type="checkbox" id="epub-reset-text-flow">
+                Reset alignment (start)
+              </label>
+            </div>
           </div>
         </div>
         <div class="trc-group">
