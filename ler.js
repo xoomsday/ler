@@ -208,32 +208,308 @@ function removeMouseHandlers(element) {
   element.removeEventListener('mousemove', handleMouseMove);
 }
 
-const SWIPE_MIN_DISTANCE = 40;
-const SWIPE_MAX_DURATION_MS = 800;
+const SWIPE_LOCK_DISTANCE = 10;
 const SWIPE_AXIS_RATIO = 1.2;
+const SWIPE_COMMIT_RATIO = 0.25;
+const SWIPE_FLICK_MIN_DISTANCE = 40;
+const SWIPE_FLICK_MIN_VELOCITY = 0.4;
+const SWIPE_BOUNDARY_DAMPING = 0.25;
+const PAGE_SLIDE_OUT_MS = 140;
+const PAGE_SLIDE_IN_MS = 180;
+const PAGE_SNAP_BACK_MS = 180;
+
+let touchDragState = null;
+let pendingPageSlideDir = null;
+let viewerAnimToken = 0;
+let isSwipeTransitioning = false;
+
+function prefersReducedMotion() {
+  return Boolean(window.matchMedia &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+function hasActiveReaderBook() {
+  return currentBookType === 'cbz'
+    ? comicBookPages.length > 0
+    : Boolean(currentView);
+}
+
+function canNavigatePage(isNext) {
+  if (currentBookType === 'cbz') {
+    return isNext
+      ? (currentComicPage + pagesCurrentlyDisplayed < comicBookPages.length)
+      : (currentComicPage > 0);
+  }
+  if (!currentView || !currentBook) return false;
+  if (!currentView.isFixedLayout) {
+    return isNext ? !currentView.renderer?.atEnd : !currentView.renderer?.atStart;
+  }
+  const indices = getEpubVisiblePageSlots()
+    .map(slot => slot.sectionIndex)
+    .filter(idx => typeof idx === 'number' && idx >= 0);
+  if (indices.length === 0) return true;
+  return isNext
+    ? Math.max(...indices) < currentBook.sections.length - 1
+    : Math.min(...indices) > 0;
+}
+
+function getPageSlideDirection(isNext) {
+  const slideLeft = isNext
+    ? (currentBookDirection !== 'rtl')
+    : (currentBookDirection === 'rtl');
+  return slideLeft ? 'slide-left' : 'slide-right';
+}
+
+function resetViewerTransform() {
+  ++viewerAnimToken;
+  pendingPageSlideDir = null;
+  touchDragState = null;
+  isSwipeTransitioning = false;
+  const viewer = document.getElementById('viewer');
+  if (viewer) {
+    viewer.style.transition = '';
+    viewer.style.transform = '';
+  }
+}
+
+function animateViewerTo(targetX, durationMs, clearWhenZero = false) {
+  const viewer = document.getElementById('viewer');
+  const token = ++viewerAnimToken;
+  if (!viewer || durationMs <= 0 || prefersReducedMotion()) {
+    if (viewer) {
+      viewer.style.transition = '';
+      viewer.style.transform = (targetX === 0 && clearWhenZero) ? '' : `translateX(${targetX}px)`;
+    }
+    return { token, promise: Promise.resolve() };
+  }
+
+  viewer.style.transition = `transform ${durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+  viewer.style.transform = `translateX(${targetX}px)`;
+
+  const promise = new Promise(resolve => {
+    let finished = false;
+    const onTransitionEnd = (e) => {
+      if (e.target === viewer && e.propertyName === 'transform') done();
+    };
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      viewer.removeEventListener('transitionend', onTransitionEnd);
+      if (token === viewerAnimToken) {
+        viewer.style.transition = '';
+        if (targetX === 0 && clearWhenZero) {
+          viewer.style.transform = '';
+        }
+      }
+      resolve();
+    };
+    viewer.addEventListener('transitionend', onTransitionEnd);
+    setTimeout(done, durationMs + 60);
+  });
+
+  return { token, promise };
+}
+
+function snapViewerBack() {
+  animateViewerTo(0, PAGE_SNAP_BACK_MS, true);
+}
+
+function consumePendingPageSlideIn() {
+  const dir = pendingPageSlideDir;
+  if (!dir) return;
+  pendingPageSlideDir = null;
+  const viewer = document.getElementById('viewer');
+  if (!viewer) return;
+  if (prefersReducedMotion()) {
+    ++viewerAnimToken;
+    viewer.style.transition = '';
+    viewer.style.transform = '';
+    return;
+  }
+  const token = ++viewerAnimToken;
+  const enterOffset = dir === 'slide-left' ? '100%' : '-100%';
+  viewer.style.transition = 'none';
+  viewer.style.transform = `translateX(${enterOffset})`;
+  viewer.getBoundingClientRect();
+  viewer.style.transition = `transform ${PAGE_SLIDE_IN_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+  viewer.style.transform = 'translateX(0)';
+  let finished = false;
+  const onTransitionEnd = (e) => {
+    if (e.target === viewer && e.propertyName === 'transform') done();
+  };
+  const done = () => {
+    if (finished) return;
+    finished = true;
+    viewer.removeEventListener('transitionend', onTransitionEnd);
+    if (token === viewerAnimToken) {
+      viewer.style.transition = '';
+      viewer.style.transform = '';
+    }
+  };
+  viewer.addEventListener('transitionend', onTransitionEnd);
+  setTimeout(done, PAGE_SLIDE_IN_MS + 60);
+}
 
 function handleContentTouchStart(event) {
   markTouchInteraction();
   if (event.touches && event.touches.length === 1) {
     const touch = event.touches[0];
+    const now = Date.now();
     touchStartPos = {
       x: touch.clientX,
       y: touch.clientY,
       screenX: touch.screenX,
       screenY: touch.screenY,
-      time: Date.now()
+      time: now
     };
+    if (hasActiveReaderBook() && !isNavigating && !isSwipeTransitioning &&
+        !isReaderMenuOpen() && !isInteractiveTarget(event.target)) {
+      touchDragState = {
+        startX: touch.screenX,
+        startY: touch.screenY,
+        lastX: touch.screenX,
+        lastTime: now,
+        vx: 0,
+        dx: 0,
+        locked: false,
+        rejected: false
+      };
+    } else {
+      touchDragState = null;
+    }
   } else {
     touchStartPos = null;
+    if (touchDragState && touchDragState.locked) {
+      snapViewerBack();
+    }
+    touchDragState = null;
   }
+}
+
+function handleContentTouchMove(event) {
+  if (!touchDragState || touchDragState.rejected) return;
+  if (!event.touches || event.touches.length !== 1) {
+    if (touchDragState.locked) {
+      snapViewerBack();
+    }
+    touchDragState = null;
+    touchStartPos = null;
+    return;
+  }
+
+  const isZoomed = Boolean(window.visualViewport && window.visualViewport.scale > 1.01);
+  const doc = event.target ? event.target.ownerDocument : document;
+  const selection = doc && doc.getSelection ? doc.getSelection() : window.getSelection();
+  const hasSelection = Boolean(selection && selection.toString().length > 0);
+  if (isZoomed || hasSelection || isReaderMenuOpen() || isNavigating || isSwipeTransitioning) {
+    if (touchDragState.locked) {
+      snapViewerBack();
+    }
+    touchDragState.rejected = true;
+    return;
+  }
+
+  const touch = event.touches[0];
+  const rawDx = touch.screenX - touchDragState.startX;
+  const rawDy = touch.screenY - touchDragState.startY;
+  const viewer = document.getElementById('viewer');
+  if (!viewer) return;
+
+  if (!touchDragState.locked) {
+    const absDx = Math.abs(rawDx);
+    const absDy = Math.abs(rawDy);
+    if (absDx < SWIPE_LOCK_DISTANCE && absDy < SWIPE_LOCK_DISTANCE) {
+      return;
+    }
+    if (absDx > absDy * SWIPE_AXIS_RATIO) {
+      touchDragState.locked = true;
+      ++viewerAnimToken;
+      viewer.style.transition = 'none';
+    } else {
+      touchDragState.rejected = true;
+      return;
+    }
+  }
+
+  if (event.cancelable) {
+    event.preventDefault();
+  }
+
+  const now = Date.now();
+  const dt = now - touchDragState.lastTime;
+  if (dt > 0) {
+    const instantVx = (touch.screenX - touchDragState.lastX) / dt;
+    touchDragState.vx = dt > 80 ? instantVx : (touchDragState.vx * 0.4 + instantVx * 0.6);
+  }
+  touchDragState.lastX = touch.screenX;
+  touchDragState.lastTime = now;
+  touchDragState.dx = rawDx;
+
+  const goNext = currentBookDirection === 'rtl' ? rawDx > 0 : rawDx < 0;
+  const visualDx = canNavigatePage(goNext) ? rawDx : rawDx * SWIPE_BOUNDARY_DAMPING;
+  viewer.style.transform = `translateX(${visualDx}px)`;
 }
 
 function handleContentTouchCancel() {
   touchStartPos = null;
+  if (touchDragState && touchDragState.locked) {
+    snapViewerBack();
+  }
+  touchDragState = null;
 }
 
-function handleContentTouchEnd(event, iframeElement = null) {
+async function handleContentTouchEnd(event, iframeElement = null) {
   markTouchInteraction();
+  const dragState = touchDragState;
+  touchDragState = null;
+
+  if (dragState && dragState.locked) {
+    touchStartPos = null;
+    const readerView = document.getElementById('reader-view');
+    const vw = readerView.clientWidth || window.innerWidth || 360;
+    const absDx = Math.abs(dragState.dx);
+    const releaseVx = (Date.now() - dragState.lastTime) <= 100 ? dragState.vx : 0;
+    const isDistanceCommit = absDx >= vw * SWIPE_COMMIT_RATIO;
+    const isFlickCommit = absDx >= SWIPE_FLICK_MIN_DISTANCE &&
+      Math.abs(releaseVx) >= SWIPE_FLICK_MIN_VELOCITY &&
+      Math.sign(releaseVx) === Math.sign(dragState.dx);
+    const goNext = currentBookDirection === 'rtl' ? dragState.dx > 0 : dragState.dx < 0;
+
+    if (isDistanceCommit || isFlickCommit) {
+      if (!canNavigatePage(goNext)) {
+        snapViewerBack();
+        if (goNext) {
+          await nextPage();
+        }
+        return;
+      }
+      isSwipeTransitioning = true;
+      const targetX = dragState.dx > 0 ? vw : -vw;
+      const remainingRatio = Math.max(0, 1 - absDx / vw);
+      const outDuration = remainingRatio < 0.01
+        ? 0
+        : Math.max(60, Math.round(PAGE_SLIDE_OUT_MS * remainingRatio));
+      const { token: outToken, promise: slideOutDone } = animateViewerTo(targetX, outDuration);
+      try {
+        await slideOutDone;
+        if (outToken !== viewerAnimToken) return;
+        if (goNext) {
+          await nextPage();
+        } else {
+          await prevPage();
+        }
+        if (outToken === viewerAnimToken) {
+          resetViewerTransform();
+        }
+      } finally {
+        isSwipeTransitioning = false;
+      }
+    } else {
+      snapViewerBack();
+    }
+    return;
+  }
+
   if (isInteractiveTarget(event.target)) {
     touchStartPos = null;
     return;
@@ -247,34 +523,8 @@ function handleContentTouchEnd(event, iframeElement = null) {
   const touch = event.changedTouches[0];
   const dx = Math.abs(touch.clientX - touchStartPos.x);
   const dy = Math.abs(touch.clientY - touchStartPos.y);
-  const swipeDx = touch.screenX - touchStartPos.screenX;
-  const swipeDy = touch.screenY - touchStartPos.screenY;
   const dt = Date.now() - touchStartPos.time;
   touchStartPos = null;
-
-  const hasActiveBook = currentBookType === 'cbz'
-    ? comicBookPages.length > 0
-    : Boolean(currentView);
-  if (hasActiveBook && !isReaderMenuOpen()) {
-    const absSwipeDx = Math.abs(swipeDx);
-    const absSwipeDy = Math.abs(swipeDy);
-    const isZoomed = Boolean(window.visualViewport && window.visualViewport.scale > 1.01);
-    const doc = event.target ? event.target.ownerDocument : document;
-    const selection = doc && doc.getSelection ? doc.getSelection() : window.getSelection();
-    const hasSelection = Boolean(selection && selection.toString().length > 0);
-    if (!isZoomed && !hasSelection &&
-        dt <= SWIPE_MAX_DURATION_MS &&
-        absSwipeDx >= SWIPE_MIN_DISTANCE &&
-        absSwipeDx > absSwipeDy * SWIPE_AXIS_RATIO) {
-      const goNext = currentBookDirection === 'rtl' ? swipeDx > 0 : swipeDx < 0;
-      if (goNext) {
-        nextPage();
-      } else {
-        prevPage();
-      }
-      return;
-    }
-  }
 
   // Ignore swipes, drags, or long presses
   if (dx > 15 || dy > 15 || dt > 500) {
@@ -918,6 +1168,7 @@ window.addEventListener('load', async () => {
 
   const viewer = document.getElementById('viewer');
   viewer.addEventListener('touchstart', handleContentTouchStart, { passive: true });
+  viewer.addEventListener('touchmove', handleContentTouchMove, { passive: false });
   viewer.addEventListener('touchend', (event) => handleContentTouchEnd(event));
   viewer.addEventListener('touchcancel', handleContentTouchCancel);
   viewer.addEventListener('click', handleContentMouseClick);
@@ -1512,6 +1763,7 @@ async function closeReader() {
 
   ++currentEpubOpenId;
   isNavigating = false;
+  resetViewerTransform();
 
   stopReading(); // Stop any active TTS
   await saveLastLocation();
@@ -2983,12 +3235,17 @@ async function nextEpubPage() {
   try {
     const prevCfi = currentView.lastLocation?.cfi;
     const wasAtEnd = !currentView.isFixedLayout && Boolean(currentView.renderer?.atEnd);
+    if (canNavigatePage(true)) {
+      pendingPageSlideDir = getPageSlideDirection(true);
+    }
     await currentView.next();
+    pendingPageSlideDir = null;
     const setFinished = currentView.isFixedLayout
       ? Boolean(prevCfi && currentView.lastLocation?.cfi === prevCfi)
       : wasAtEnd;
     await saveLastLocation(setFinished);
   } finally {
+    pendingPageSlideDir = null;
     isNavigating = false;
   }
 }
@@ -2998,9 +3255,14 @@ async function prevEpubPage() {
 
   isNavigating = true;
   try {
+    if (canNavigatePage(false)) {
+      pendingPageSlideDir = getPageSlideDirection(false);
+    }
     await currentView.prev();
+    pendingPageSlideDir = null;
     await saveLastLocation();
   } finally {
+    pendingPageSlideDir = null;
     isNavigating = false;
   }
 }
@@ -3008,7 +3270,12 @@ async function prevEpubPage() {
 async function nextCbzPage() {
   const nextPageNum = currentComicPage + pagesCurrentlyDisplayed;
   if (nextPageNum < comicBookPages.length) {
-    await displayComicPage(nextPageNum);
+    pendingPageSlideDir = getPageSlideDirection(true);
+    try {
+      await displayComicPage(nextPageNum);
+    } finally {
+      pendingPageSlideDir = null;
+    }
   } else {
     await saveLastLocation(true); // Mark as finished
   }
@@ -3016,7 +3283,12 @@ async function nextCbzPage() {
 
 async function prevCbzPage() {
   if (currentComicPage <= 0) return;
-  await displayComicPage(currentComicPage - 1, true);
+  pendingPageSlideDir = getPageSlideDirection(false);
+  try {
+    await displayComicPage(currentComicPage - 1, true);
+  } finally {
+    pendingPageSlideDir = null;
+  }
 }
 
 async function nextPage() {
@@ -4687,6 +4959,7 @@ async function openComicBook(bookRecord, metadata) {
   comicInfoPageLayouts = new Map(); // Clear for new book
 
   elementStyle('book-management').display = 'none';
+  resetViewerTransform();
   const readerView = document.getElementById('reader-view');
   readerView.style.display = 'block';
   readerView.classList.add('comic-mode'); // Add class to hide epub controls
@@ -4956,8 +5229,6 @@ async function displayComicPage(pageNumber, alignToSpread = false) {
       return;
     }
 
-    viewer.innerHTML = ''; // Clear previous content
-    viewer.style.display = 'flex'; // Use flexbox for layout
     const fragment = document.createDocumentFragment();
     const imageElements = [];
     imageUrls.forEach((url, index) => {
@@ -4999,12 +5270,15 @@ async function displayComicPage(pageNumber, alignToSpread = false) {
     });
 
 
+    viewer.innerHTML = ''; // Clear previous content
+    viewer.style.display = 'flex'; // Use flexbox for layout
     if (currentBookDirection === 'rtl') {
       Array.from(fragment.children).reverse().forEach(child => viewer.appendChild(child));
     } else {
       viewer.appendChild(fragment);
     }
 
+    consumePendingPageSlideIn();
     updatePageBookmarkIndicators();
     await saveLastLocation();
   } finally {
@@ -5088,6 +5362,7 @@ async function openRendition(bookData, metadata) {
   const cfi = metadata ? metadata.lastLocation : null;
 
   elementStyle('book-management').display = 'none';
+  resetViewerTransform();
   const readerView = document.getElementById('reader-view');
   readerView.style.display = 'block';
   hideControls();
@@ -5145,6 +5420,7 @@ async function openRendition(bookData, metadata) {
   slider.addEventListener('input', currentSliderInputHandler);
 
   view.addEventListener('relocate', ({ detail }) => {
+    consumePendingPageSlideIn();
     const fraction = Number.isFinite(detail.fraction) ? detail.fraction : 0;
     const pct = Math.round(fraction * 100);
     if (view.isFixedLayout) {
@@ -5194,6 +5470,7 @@ async function openRendition(bookData, metadata) {
       iframeWin.focus();
     }
     doc.addEventListener('touchstart', handleContentTouchStart, { passive: true });
+    doc.addEventListener('touchmove', handleContentTouchMove, { passive: false });
     doc.addEventListener('touchend', (event) => handleContentTouchEnd(event, iframeEl));
     doc.addEventListener('touchcancel', handleContentTouchCancel);
     doc.addEventListener('click', handleContentMouseClick);
