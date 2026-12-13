@@ -45,6 +45,10 @@ body.dark-mode {
   border-color: #333;
 }
 
+.dark-mode #book-management.selection-mode .book-tile:hover {
+  background-color: #1a1a1a;
+}
+
 .dark-mode .book-title {
   color: #fff;
 }

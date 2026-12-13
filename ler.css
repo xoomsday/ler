@@ -159,7 +159,9 @@ h1 {
 }
 
 
-.book-management.selection-mode #library-controls {
+#book-management.selection-mode #library-controls,
+#book-management.selection-mode #open-file-button,
+#book-management.selection-mode #app-menu {
   display: none;
 }
 
@@ -395,7 +397,7 @@ h1 {
   background-color: #f0f1f1;
 }
 
-.book-management.selection-mode .book-tile:hover {
+#book-management.selection-mode .book-tile:hover {
   background-color: #e0e0e0; /* A slightly different hover for selection */
 }
 
@@ -429,11 +431,12 @@ h1 {
   z-index: 11; /* Above the menu */
 }
 
-.book-management.selection-mode .selection-indicator {
+#book-management.selection-mode .selection-indicator {
   display: block; /* Show when in selection mode */
 }
 
-.book-management.selection-mode .hamburger-menu {
+#book-management.selection-mode .hamburger-menu,
+#book-management.selection-mode .book-menu {
   display: none; /* Hide menu in selection mode */
 }
 
@@ -449,12 +452,14 @@ h1 {
 
 #bulk-actions-pane {
   display: none; /* Hidden by default, shown by JS */
-  flex-grow: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 1em;
+  gap: 0.5em 0.75em;
 }
 
-.book-management.selection-mode #bulk-actions-pane {
+#book-management.selection-mode #bulk-actions-pane {
   display: flex;
 }
 
@@ -462,10 +467,12 @@ h1 {
   padding: 0.5em;
   border: 1px solid #ccc;
   border-radius: 3px;
+  max-width: 100%;
 }
 
 #selection-count {
   font-weight: bold;
+  white-space: nowrap;
 }
 
 #bulk-cancel {
