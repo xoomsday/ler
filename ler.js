@@ -3112,17 +3112,32 @@ async function addNewBookmark(target = null) {
   const isCbz = currentBookType === 'cbz';
   let startCfi;
   let snippetRange = null;
-  let targetPage = currentComicPage;
+  let targetPage;
 
   if (isCbz) {
     if (comicBookPages.length === 0) return;
     if (target && typeof target.page === 'number') {
       targetPage = target.page;
+    } else {
+      targetPage = Math.min(
+        currentComicPage + Math.max(pagesCurrentlyDisplayed, 1) - 1,
+        comicBookPages.length - 1
+      );
     }
     startCfi = targetPage.toString();
   } else if (target && target.startCfi) {
     startCfi = CFI.collapse(target.startCfi);
     snippetRange = target.range || null;
+  } else if (currentView?.isFixedLayout) {
+    const slots = getEpubVisiblePageSlots();
+    const lastSlot = slots.reduce(
+      (best, slot) => (!best || slot.sectionIndex > best.sectionIndex ? slot : best),
+      null
+    );
+    startCfi = lastSlot ? lastSlot.startCfi : getEpubLocationCfi(currentView.lastLocation);
+    if (!startCfi) {
+      return;
+    }
   } else {
     const location = currentView?.lastLocation;
     startCfi = getEpubLocationCfi(location);
