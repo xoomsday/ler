@@ -1912,7 +1912,7 @@ const EPUB_SERIF_FONTS = ('"MS PMincho", "Hiragino Mincho ProN", "Yu Mincho", ' 
                           '"YuMincho", "serif-ja", serif');
 const EPUB_SANS_FONTS = ('"Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic", ' +
                          '"sans-serif-ja", sans-serif');
-const VERTICAL_EPUB_MARGIN_PX = 48;
+const EPUB_MARGIN_PX = 16;
 const VERTICAL_EPUB_GAP_RATIO = 0.07;
 const VERTICAL_EPUB_TWO_TIER_MIN_CHARS = 30;
 
@@ -1935,7 +1935,7 @@ function updateVerticalEpubLayout(doc = null) {
   }
 
   const viewer = document.getElementById('viewer');
-  const avail = Math.max(1, viewer.clientHeight - 2 * VERTICAL_EPUB_MARGIN_PX);
+  const avail = Math.max(1, viewer.clientHeight - 2 * EPUB_MARGIN_PX);
   const gap = (VERTICAL_EPUB_GAP_RATIO / (1 - VERTICAL_EPUB_GAP_RATIO)) * avail;
   const tierHeight = avail / 2 - gap;
   const charPx = parseFloat(bodyStyle.fontSize);
@@ -5394,6 +5394,9 @@ async function openRendition(bookData, metadata) {
   currentView = view;
   currentBook = view.book;
   epubDocIndices = new WeakMap();
+  if (!view.isFixedLayout) {
+    view.renderer.setAttribute('margin', `${EPUB_MARGIN_PX}px`);
+  }
 
   const title = formatLanguageMap(currentBook.metadata?.title) || (metadata && metadata.name) || '';
   document.getElementById('book-title-display').textContent = title;
