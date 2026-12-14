@@ -1072,6 +1072,9 @@ window.addEventListener('load', async () => {
   addCallback('line-height-inc', 'click', increaseLineHeight);
   addCallback('dark-mode-toggle', 'click', toggleDarkMode);
   addCallback('fullscreen-toggle', 'click', toggleFullscreen);
+  document.addEventListener('fullscreenchange', updateFullscreenButton);
+  document.addEventListener('webkitfullscreenchange', updateFullscreenButton);
+  updateFullscreenButton();
   addCallback('font-toggle', 'click', toggleFont);
   addCallback('epub-layout-toggle', 'click', (event) => {
     event.stopPropagation();
@@ -2147,9 +2150,20 @@ async function decreaseLineHeight() {
   }
 }
 
+function updateFullscreenButton() {
+  const btn = document.getElementById('fullscreen-toggle');
+  if (!btn) return;
+  const isFullscreen = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  btn.classList.toggle('is-fullscreen', isFullscreen);
+  const label = isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen';
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+  btn.setAttribute('aria-pressed', isFullscreen ? 'true' : 'false');
+}
+
 async function toggleFullscreen() {
   try {
-    if (!document.fullscreenElement) {
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
       await document.documentElement.requestFullscreen();
     } else if (document.exitFullscreen) {
       await document.exitFullscreen();
@@ -2157,6 +2171,7 @@ async function toggleFullscreen() {
   } catch (err) {
     console.error('Error toggling fullscreen:', err);
   }
+  updateFullscreenButton();
 }
 
 async function toggleDarkMode() {

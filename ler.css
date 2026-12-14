@@ -678,6 +678,27 @@ h1 {
   font-family: serif;
 }
 
+#fullscreen-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#fullscreen-toggle svg {
+  width: 1em;
+  height: 1em;
+  display: block;
+}
+
+#fullscreen-toggle .icon-fullscreen-exit,
+#fullscreen-toggle.is-fullscreen .icon-fullscreen-enter {
+  display: none;
+}
+
+#fullscreen-toggle.is-fullscreen .icon-fullscreen-exit {
+  display: block;
+}
+
 #epub-layout-toggle.active {
   background-color: #e6f2ff;
   color: #0b5394;

@@ -81,7 +81,7 @@
       <div style="display: inline; position: absolute;
                   font-size: 8pt;
                   right: 2px; top: 0; opacity: 0.3"
-           id="dateStamp">20261214.0229</div>
+           id="dateStamp">20261214.0603</div>
       </div>
     <div id="book-grid">
       <div id="infinite-scroll-trigger"></div>
@@ -116,7 +116,20 @@
             <button id="dark-mode-toggle">🌙</button>
           </div>
           <div class="control-pill" id="fullscreen-pill">
-            <button id="fullscreen-toggle">⛶</button>
+            <button id="fullscreen-toggle" type="button"
+                    title="Enter fullscreen" aria-label="Enter fullscreen"
+                    aria-pressed="false">
+              <svg class="icon-fullscreen-enter" viewBox="0 0 16 16" fill="none"
+                   stroke="currentColor" stroke-width="1.6" stroke-linecap="square"
+                   aria-hidden="true">
+                <path d="M2.5 6V2.5H6M10 2.5H13.5V6M13.5 10V13.5H10M6 13.5H2.5V10"/>
+              </svg>
+              <svg class="icon-fullscreen-exit" viewBox="0 0 16 16" fill="none"
+                   stroke="currentColor" stroke-width="1.6" stroke-linecap="square"
+                   aria-hidden="true">
+                <path d="M2 5.5H5.5V2M14 5.5H10.5V2M14 10.5H10.5V14M2 10.5H5.5V14"/>
+              </svg>
+            </button>
           </div>
           <div class="control-pill">
             <button id="font-toggle">A</button>
