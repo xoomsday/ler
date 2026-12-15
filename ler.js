@@ -1916,7 +1916,9 @@ const EPUB_SERIF_FONTS = ('"MS PMincho", "Hiragino Mincho ProN", "Yu Mincho", ' 
 const EPUB_SANS_FONTS = ('"Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic", ' +
                          '"sans-serif-ja", sans-serif');
 const EPUB_MARGIN_PX = 16;
-const VERTICAL_EPUB_GAP_RATIO = 0.07;
+const VERTICAL_EPUB_GAP_CHARS = 2.5;
+const VERTICAL_EPUB_MAX_GAP_RATIO = 0.1;
+const VERTICAL_EPUB_FALLBACK_GAP_RATIO = 0.07;
 const VERTICAL_EPUB_TWO_TIER_MIN_CHARS = 30;
 
 function updateVerticalEpubLayout(doc = null) {
@@ -1930,7 +1932,8 @@ function updateVerticalEpubLayout(doc = null) {
   const isVertical = bodyStyle.writingMode === 'vertical-rl' ||
     bodyStyle.writingMode === 'vertical-lr';
   if (!isVertical) {
-    if (renderer.hasAttribute('max-column-count')) {
+    if (renderer.hasAttribute('gap') || renderer.hasAttribute('max-column-count')) {
+      renderer.removeAttribute('gap');
       renderer.removeAttribute('max-column-count');
       renderer.removeAttribute('max-inline-size');
     }
@@ -1939,16 +1942,22 @@ function updateVerticalEpubLayout(doc = null) {
 
   const viewer = document.getElementById('viewer');
   const avail = Math.max(1, viewer.clientHeight - 2 * EPUB_MARGIN_PX);
-  const gap = (VERTICAL_EPUB_GAP_RATIO / (1 - VERTICAL_EPUB_GAP_RATIO)) * avail;
-  const tierHeight = avail / 2 - gap;
   const charPx = parseFloat(bodyStyle.fontSize);
-  const tiers = Number.isFinite(charPx) && charPx > 0 &&
+  const hasValidCharPx = Number.isFinite(charPx) && charPx > 0;
+  const gap = hasValidCharPx
+    ? Math.min(VERTICAL_EPUB_GAP_CHARS * charPx, avail * VERTICAL_EPUB_MAX_GAP_RATIO)
+    : (VERTICAL_EPUB_FALLBACK_GAP_RATIO / (1 - VERTICAL_EPUB_FALLBACK_GAP_RATIO)) * avail;
+  const gapPct = `${((gap / (avail + gap)) * 100).toFixed(4)}%`;
+  const tierHeight = avail / 2 - gap;
+  const tiers = hasValidCharPx &&
     tierHeight >= VERTICAL_EPUB_TWO_TIER_MIN_CHARS * charPx ? 2 : 1;
   const maxColumnCount = String(tiers);
   const maxInlineSize = `${Math.ceil(avail / tiers)}px`;
 
-  if (renderer.getAttribute('max-column-count') !== maxColumnCount ||
+  if (renderer.getAttribute('gap') !== gapPct ||
+      renderer.getAttribute('max-column-count') !== maxColumnCount ||
       renderer.getAttribute('max-inline-size') !== maxInlineSize) {
+    renderer.setAttribute('gap', gapPct);
     renderer.setAttribute('max-column-count', maxColumnCount);
     renderer.setAttribute('max-inline-size', maxInlineSize);
   }
