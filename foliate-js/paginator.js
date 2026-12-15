@@ -207,11 +207,35 @@ const setStylesImportant = (el, styles) => {
     for (const [k, v] of Object.entries(styles)) style.setProperty(k, v, 'important')
 }
 
+const IGNORED_TEXT_TAGS = new Set(['STYLE', 'SCRIPT', 'NOSCRIPT', 'TEMPLATE', 'SVG'])
+
+const isStandaloneImageSection = doc => {
+    const body = doc?.body
+    if (!body || !body.querySelector('img, svg, video')) return false
+    const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+    let node
+    while ((node = walker.nextNode())) {
+        if (!node.nodeValue.trim()) continue
+        let el = node.parentElement
+        let ignored = false
+        while (el && el !== body) {
+            if (IGNORED_TEXT_TAGS.has(el.tagName.toUpperCase())) {
+                ignored = true
+                break
+            }
+            el = el.parentElement
+        }
+        if (!ignored) return false
+    }
+    return true
+}
+
 class View {
     #observer = new ResizeObserver(() => this.expand())
     #element = document.createElement('div')
     #iframe = document.createElement('iframe')
     #contentRange = document.createRange()
+    #origImageStyle = new WeakMap()
     #overlayer
     #vertical = false
     #rtl = false
@@ -311,9 +335,12 @@ class View {
         this.#size = vertical ? height : width
 
         const doc = this.document
+        const effectiveColumnWidth = vertical && isStandaloneImageSection(doc)
+            ? Math.max(columnWidth, height - gap)
+            : columnWidth
         setStylesImportant(doc.documentElement, {
             'box-sizing': 'border-box',
-            'column-width': `${Math.trunc(columnWidth)}px`,
+            'column-width': `${Math.trunc(effectiveColumnWidth)}px`,
             'column-gap': `${gap}px`,
             'column-fill': 'auto',
             ...(vertical
@@ -335,19 +362,61 @@ class View {
             'max-width': 'none',
             'margin': '0',
         })
-        this.setImageSize()
+        this.setImageSize(effectiveColumnWidth)
         this.expand()
     }
-    setImageSize() {
+    setImageSize(tierHeight = this.#layout.columnWidth) {
         const { width, height, margin } = this.#layout
         const vertical = this.#vertical
         const doc = this.document
+        const maxVerticalHeight = Math.trunc(tierHeight)
+        const hasVerticalCap = Number.isFinite(maxVerticalHeight) && maxVerticalHeight > 0
         for (const el of doc.body.querySelectorAll('img, svg, video')) {
+            if (!this.#origImageStyle.has(el)) {
+                this.#origImageStyle.set(el, {
+                    maxHeight: [
+                        el.style.getPropertyValue('max-height'),
+                        el.style.getPropertyPriority('max-height'),
+                    ],
+                    width: [
+                        el.style.getPropertyValue('width'),
+                        el.style.getPropertyPriority('width'),
+                    ],
+                })
+            } else {
+                const { maxHeight: mh, width: w } = this.#origImageStyle.get(el)
+                if (mh[0]) el.style.setProperty('max-height', mh[0], mh[1])
+                else el.style.removeProperty('max-height')
+                if (w[0]) el.style.setProperty('width', w[0], w[1])
+                else el.style.removeProperty('width')
+            }
             // preserve max size if they are already set
-            const { maxHeight, maxWidth } = doc.defaultView.getComputedStyle(el)
-            setStylesImportant(el, {
+            const computed = doc.defaultView.getComputedStyle(el)
+            const { maxHeight, maxWidth } = computed
+            let verticalMaxHeight
+            let autoWidth = false
+            if (vertical) {
+                if (hasVerticalCap) {
+                    const px = maxHeight.endsWith('px') ? parseFloat(maxHeight) : NaN
+                    const capPx = px > 0 && px < maxVerticalHeight ? px : maxVerticalHeight
+                    verticalMaxHeight = `${capPx}px`
+                    if (el.tagName.toUpperCase() === 'IMG'
+                        && el.naturalWidth > 0 && el.naturalHeight > 0) {
+                        const wPx = parseFloat(computed.width)
+                        const hPx = parseFloat(computed.height)
+                        const natRatio = el.naturalWidth / el.naturalHeight
+                        if (hPx >= capPx - 0.5 && wPx > capPx * natRatio + 1) {
+                            autoWidth = true
+                        }
+                    }
+                } else {
+                    verticalMaxHeight = maxHeight !== 'none' && maxHeight !== '0px'
+                        ? maxHeight : '100%'
+                }
+            }
+            const styles = {
                 'max-height': vertical
-                    ? (maxHeight !== 'none' && maxHeight !== '0px' ? maxHeight : '100%')
+                    ? verticalMaxHeight
                     : `${height - margin * 2}px`,
                 'max-width': vertical
                     ? `${width - margin * 2}px`
@@ -356,7 +425,9 @@ class View {
                 'page-break-inside': 'avoid',
                 'break-inside': 'avoid',
                 'box-sizing': 'border-box',
-            })
+            }
+            if (autoWidth) styles.width = 'auto'
+            setStylesImportant(el, styles)
         }
     }
     expand() {
