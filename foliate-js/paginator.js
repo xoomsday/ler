@@ -570,6 +570,9 @@ export class Paginator extends HTMLElement {
                 }
             }
         }
+        :host([max-column-count]) #top {
+            --_max-column-count-portrait: var(--_max-column-count);
+        }
         #background {
             grid-column: 1 / -1;
             grid-row: 1 / -1;
