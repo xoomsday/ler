@@ -4148,42 +4148,35 @@ async function downloadBook(bookId) {
   }
 }
 
+function escapeXml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 async function exportAsEpub(bookId) {
   const notification = document.createElement('div');
   notification.id = 'toast-notification';
   notification.textContent = 'Starting EPub export. This may take a moment...';
   document.body.appendChild(notification);
 
-  // Helper to get image dimensions
-  const getImageDimensions = (imageFile) => {
-    return new Promise((resolve, reject) => {
-      if (!imageFile) return resolve({ width: 0, height: 0 });
-      imageFile.async('blob').then(blob => {
-        const img = new Image();
-        const url = URL.createObjectURL(blob);
-        img.onload = () => {
-          resolve({ width: img.naturalWidth, height: img.naturalHeight });
-          URL.revokeObjectURL(url);
-        };
-        img.onerror = () => {
-          reject(new Error('Could not load image dimensions'));
-          URL.revokeObjectURL(url);
-        };
-        img.src = url;
-      });
-    });
-  };
-
   try {
-    // 1. Get Book Data and Metadata
-    const book = await getFromDB(STORE_BOOKS_NAME, bookId);
-    const metadata = await getFromDB(STORE_METADATA_NAME, bookId) || {};
+    // 1. Get Book Data, Metadata, and Bookmarks
+    const [book, metadata, bookBookmarks] = await Promise.all([
+      getFromDB(STORE_BOOKS_NAME, bookId),
+      getFromDB(STORE_METADATA_NAME, bookId),
+      getBookmarksForBook(bookId),
+    ]);
     if (!book || !book.data) {
       throw new Error('Book data not found.');
     }
-    const bookName = book.name.replace(/\.cbz$/i, "");
+    const meta = metadata || {};
+    const fileBaseName = book.name.replace(/\.cbz$/i, '');
 
-    // 2. Read CBZ and User Settings
+    // 2. Read CBZ, ComicInfo.xml, and User Settings
     const zip = await JSZip.loadAsync(book.data);
     const imageFiles = Object.values(zip.files).filter(file =>
       !file.dir && /\.(jpe?g|png|gif|webp)$/i.test(file.name)
@@ -4193,11 +4186,51 @@ async function exportAsEpub(bookId) {
       throw new Error("No images found in the CBZ file.");
     }
 
-    const pageDirection = (metadata && metadata.direction === 'ltr') ? 'ltr' : 'rtl';
-    const soloExceptions = new Set(metadata.soloPageExceptions || []);
-    const epubZip = new JSZip();
+    const comicInfo = await parseComicInfo(zip, imageFiles);
+    const bookTitle = comicInfo.title || fileBaseName;
+    const creator = comicInfo.writer || 'LER Export';
+    const language = comicInfo.language || 'en';
+    const pageDirection = (meta.direction === 'ltr' || meta.direction === 'rtl')
+      ? meta.direction
+      : (comicInfo.direction || 'rtl');
+    const soloExceptions = new Set(meta.soloPageExceptions || []);
+
+    const escapedTitle = escapeXml(bookTitle);
+    const escapedCreator = escapeXml(creator);
+    const escapedLang = escapeXml(language);
+
+    // Measure every page up front so lookahead spread pairing sees wide scans
+    const pageDims = [];
+    for (let i = 0; i < imageFiles.length; i++) {
+      pageDims.push(await getImageDimensions(imageFiles[i]));
+    }
+    const firstDims = pageDims[0] || { width: 1000, height: 1400 };
+    const defaultWidth = firstDims.width || 1000;
+    const defaultHeight = firstDims.height || 1400;
+
+    // Assign EPUB 3 FXL spread properties matching LER's CBZ spread rules
+    const side1 = pageDirection === 'ltr' ? 'left' : 'right';
+    const side2 = pageDirection === 'ltr' ? 'right' : 'left';
+    const isWideOrDouble = (idx) => comicInfo.soloPages.has(idx) || isWideComicImage(pageDims[idx]);
+    const isSolo = (idx) => idx === 0 || soloExceptions.has(idx) || isWideOrDouble(idx);
+    const spreadProps = new Array(imageFiles.length);
+    for (let i = 0; i < imageFiles.length; ) {
+      if (isWideOrDouble(i)) {
+        spreadProps[i] = 'center';
+        i += 1;
+      } else if (isSolo(i) || i + 1 >= imageFiles.length || isSolo(i + 1)) {
+        spreadProps[i] = side2;
+        i += 1;
+      } else {
+        spreadProps[i] = side1;
+        spreadProps[i + 1] = side2;
+        i += 2;
+      }
+    }
 
     // 3. Generate EPUB Structure
+    const epubZip = new JSZip();
+
     // a. mimetype file (must be first and uncompressed)
     epubZip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
 
@@ -4208,49 +4241,29 @@ async function exportAsEpub(bookId) {
     <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
   </rootfiles>
 </container>`;
-    epubZip.file('META-INF/container.xml', containerXml);
-
-    // Determine viewport from the first page
-    const firstPageDimensions = await getImageDimensions(imageFiles[0]);
-    const viewBoxWidth = firstPageDimensions.width;
-    const viewBoxHeight = firstPageDimensions.height;
+    epubZip.file('META-INF/container.xml', containerXml, { compression: 'DEFLATE' });
 
     // c. OEBPS/Text/style.css
-    const styleCss = `
-body {
-    color: #000;
-    background: #FFF;
-    top: 0;
-    left: 0;
-    margin: 0;
-    padding: 0;
-    width: ${viewBoxWidth}px;
-    height: ${viewBoxHeight}px;
-    text-align: center;
+    const styleCss = `html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
 }
 img {
-  position: absolute;
-  margin:0;
-  padding:0;
-  z-index:0;
+  display: block;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
 }`;
-    epubZip.file('OEBPS/Text/style.css', styleCss);
+    epubZip.file('OEBPS/Text/style.css', styleCss, { compression: 'DEFLATE' });
 
     const imageItems = [];
     const xhtmlItems = [];
     const spineItems = [];
-    const tocListItems = [];
 
-    // d. Process images and create XHTML files
-    var side1 = 'right';
-    var side2 = 'left';
-    if (pageDirection === 'ltr') {
-      side1 = 'left';
-      side2 = 'right';
-    }
-    var side = side2;
-
+    // d. Process images and create per-page XHTML files
     for (let i = 0; i < imageFiles.length; i++) {
       const imageFile = imageFiles[i];
       const pageNum = i + 1;
@@ -4259,54 +4272,75 @@ img {
       const imagePath = `OEBPS/Images/page_${pageNum}.${imageExt}`;
       const xhtmlPath = `OEBPS/Text/page_${pageNum}.xhtml`;
 
-      const dimensions = await getImageDimensions(imageFile);
-      const topOffset = (viewBoxHeight - dimensions.height) / 2;
-      const leftOffset = (viewBoxWidth - dimensions.width) / 2;
+      const dims = pageDims[i] || {};
+      const pageWidth = dims.width || defaultWidth;
+      const pageHeight = dims.height || defaultHeight;
 
-      // Add items for manifest
+      // Add items for manifest (mark first image as EPUB 3 cover-image)
+      const coverAttr = i === 0 ? ' properties="cover-image"' : '';
       imageItems.push(`<item id="img_${pageNum}" ` +
                       `href="Images/page_${pageNum}.${imageExt}" ` +
-                      `media-type="${imageMime}"/>`);
+                      `media-type="${imageMime}"${coverAttr}/>`);
       xhtmlItems.push(`<item id="page_${pageNum}" ` +
                       `href="Text/page_${pageNum}.xhtml" ` +
                       `media-type="application/xhtml+xml"/>`);
 
       // Add item for spine
-      let spineItem = `<itemref idref="page_${pageNum}"`;
-      if (soloExceptions.has(i)) { // 'i' is the 0-based index
-        side = side2;
-      }
-      spineItem += ` properties="rendition:page-spread-${side}"`;
-      side = (side === side1) ? side2 : side1;
+      spineItems.push(
+        `<itemref idref="page_${pageNum}" properties="rendition:page-spread-${spreadProps[i]}" />`
+      );
 
-      spineItem += ` />`;
-      spineItems.push(spineItem);
-
-      // Add item for TOC
-      tocListItems.push(`<li><a href="Text/page_${pageNum}.xhtml">` +
-                        `Page ${pageNum}</a></li>`);
-
-      // Add image file to the new zip
+      // Add image file uncompressed (images are already compressed)
       const imageBlob = await imageFile.async('blob');
-      epubZip.file(imagePath, imageBlob);
+      epubZip.file(imagePath, imageBlob, { compression: 'STORE' });
 
-      // Create and add XHTML file
+      // Create and add XHTML file with per-page viewport
       const xhtmlContent = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml"
-      xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en">
+      xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${escapedLang}">
 <head>
   <title>Page ${pageNum}</title>
   <link href="style.css" type="text/css" rel="stylesheet"/>
-  <meta name="viewport" content="width=${viewBoxWidth}, height=${viewBoxHeight}"/>
+  <meta name="viewport" content="width=${pageWidth}, height=${pageHeight}"/>
 </head>
 <body>
-  <img src="../Images/page_${pageNum}.${imageExt}" alt="Page ${pageNum}"
-       style="width:${dimensions.width}px; height:${dimensions.height}px; ` +
-            `top:${topOffset}px; left:${leftOffset}px;"/>
+  <img src="../Images/page_${pageNum}.${imageExt}" alt="Page ${pageNum}"/>
 </body>
 </html>`;
-      epubZip.file(xhtmlPath, xhtmlContent);
+      epubZip.file(xhtmlPath, xhtmlContent, { compression: 'DEFLATE' });
+    }
+
+    // Build ToC entries from bookmarks (user bookmarks override ComicInfo.xml bookmarks)
+    const tocMap = new Map();
+    for (const [pageIdx, label] of comicInfo.bookmarks.entries()) {
+      if (pageIdx >= 0 && pageIdx < imageFiles.length && label) {
+        tocMap.set(pageIdx, label);
+      }
+    }
+    for (const bookmark of (bookBookmarks || [])) {
+      const pageIdx = parseInt(bookmark.cfi, 10);
+      if (Number.isNaN(pageIdx) || pageIdx < 0 || pageIdx >= imageFiles.length) continue;
+      const rawText = (bookmark.text || '').trim();
+      const label = (rawText && rawText !== 'Bookmark') ? rawText : `Page ${pageIdx + 1}`;
+      tocMap.set(pageIdx, label);
+    }
+
+    const tocListItems = [];
+    if (tocMap.size > 0) {
+      if (!tocMap.has(0)) {
+        tocMap.set(0, 'Cover');
+      }
+      const sortedEntries = Array.from(tocMap.entries()).sort((a, b) => a[0] - b[0]);
+      for (const [pageIdx, label] of sortedEntries) {
+        tocListItems.push(
+          `<li><a href="Text/page_${pageIdx + 1}.xhtml">${escapeXml(label)}</a></li>`
+        );
+      }
+    } else {
+      for (let i = 0; i < imageFiles.length; i++) {
+        tocListItems.push(`<li><a href="Text/page_${i + 1}.xhtml">Page ${i + 1}</a></li>`);
+      }
     }
 
     const now_iso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -4314,12 +4348,12 @@ img {
     // e. OEBPS/content.opf
     const contentOpf = `<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" unique-identifier="book-id"
-         version="3.0" prefix="rendition: http://www.idpf.org/2013/rendition/">
+         version="3.0" prefix="rendition: http://www.idpf.org/vocab/rendition/#">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"
             xmlns:opf="http://www.idpf.org/2007/opf">
-    <dc:title>${bookName}</dc:title>
-    <dc:creator>LER Export</dc:creator>
-    <dc:language>en</dc:language>
+    <dc:title>${escapedTitle}</dc:title>
+    <dc:creator>${escapedCreator}</dc:creator>
+    <dc:language>${escapedLang}</dc:language>
     <dc:identifier id="book-id">urn:uuid:${crypto.randomUUID()}</dc:identifier>
     <meta property="dcterms:modified">${now_iso}</meta>
     <meta property="rendition:layout">pre-paginated</meta>
@@ -4327,7 +4361,7 @@ img {
     <meta property="rendition:spread">auto</meta>
     <meta name="cover" content="img_1" />
     <opf:meta name="fixed-layout" content="true"/>
-    <opf:meta name="original-resolution" content="${viewBoxWidth}x${viewBoxHeight}"/>
+    <opf:meta name="original-resolution" content="${defaultWidth}x${defaultHeight}"/>
   </metadata>
   <manifest>
     <item id="toc" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/>
@@ -4339,26 +4373,25 @@ img {
     ${spineItems.join('\n    ')}
   </spine>
 </package>`;
-    epubZip.file('OEBPS/content.opf', contentOpf);
+    epubZip.file('OEBPS/content.opf', contentOpf, { compression: 'DEFLATE' });
 
     // f. OEBPS/toc.xhtml
     const tocXhtml = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
   <head>
-    <title>${bookName}</title>
+    <title>${escapedTitle}</title>
   </head>
   <body>
     <nav epub:type="toc" id="toc">
-      <h2>${bookName}</h2>
+      <h2>${escapedTitle}</h2>
       <ol>
         ${tocListItems.join('\n        ')}
       </ol>
     </nav>
   </body>
 </html>`;
-    epubZip.file('OEBPS/toc.xhtml', tocXhtml);
-
+    epubZip.file('OEBPS/toc.xhtml', tocXhtml, { compression: 'DEFLATE' });
 
     // 4. Create EPUB ZIP and Trigger Download
     const blob = await epubZip.generateAsync({
@@ -4369,7 +4402,7 @@ img {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = bookName + ".epub";
+    a.download = fileBaseName + ".epub";
     document.body.appendChild(a);
     a.click();
 
