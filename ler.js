@@ -2306,6 +2306,8 @@ async function toggleDirection() {
 
 async function toggleSpread() {
   if (currentBookType !== 'cbz') return;
+  const readerView = document.getElementById('reader-view');
+  if (!readerView || !readerView.classList.contains('show-spread-toggle')) return;
 
   const targetPage = currentComicPage;
 
@@ -2313,6 +2315,7 @@ async function toggleSpread() {
   if (exceptionIndex > -1) {
     soloPageExceptions.splice(exceptionIndex, 1); // Rejoin
   } else {
+    if (pagesCurrentlyDisplayed < 2) return;
     soloPageExceptions.push(targetPage); // Split
   }
 
@@ -5238,9 +5241,14 @@ async function getBookMetadata(bookId) {
   });
 }
 
-function computeComicPageLayout(pageNumber, page1Dims, page2Dims, viewerDims) {
+function isWideComicImage(dims) {
+  return Boolean(dims && dims.width > 0 && dims.height > 0 && dims.width > dims.height * 1.1);
+}
+
+function computeComicPageLayout(pageNumber, page1Dims, page2Dims, viewerDims, { ignoreSelfSolo = false } = {}) {
   // 1. Level 1: Manual User Override (Highest Priority)
-  if (soloPageExceptions.includes(pageNumber)) {
+  if ((!ignoreSelfSolo && soloPageExceptions.includes(pageNumber)) ||
+      soloPageExceptions.includes(pageNumber + 1)) {
     return 'single';
   }
   // Edge cases: Cover page or no next page always single
@@ -5253,7 +5261,11 @@ function computeComicPageLayout(pageNumber, page1Dims, page2Dims, viewerDims) {
   if (comicInfoSoloPages.has(pageNumber) || comicInfoSoloPages.has(pageNumber + 1)) {
     return 'single';
   }
-  // 3. Level 3: Automatic "Wasted Pixel" Calculation in landscape (Lowest Priority)
+  // 3. Level 3: Wide double-page scans are always solo (never paired with a neighbor)
+  if (isWideComicImage(page1Dims) || isWideComicImage(page2Dims)) {
+    return 'single';
+  }
+  // 4. Level 4: Automatic "Wasted Pixel" Calculation in landscape (Lowest Priority)
   if (viewerDims.width > viewerDims.height) {
     const scaleSingle = Math.min(viewerDims.width / page1Dims.width,
                                  viewerDims.height / page1Dims.height);
@@ -5283,6 +5295,7 @@ function findCandidateComicSpreadStart(pageNumber, viewerDims) {
       i > 0 &&
       i + 1 < comicBookPages.length &&
       !soloPageExceptions.includes(i) &&
+      !soloPageExceptions.includes(i + 1) &&
       !comicInfoSoloPages.has(i) &&
       !comicInfoSoloPages.has(i + 1)
     );
@@ -5369,12 +5382,12 @@ async function displayComicPage(pageNumber, alignToSpread = false) {
     spreadToggleButton.textContent = 'Split';
 
     const isSoloException = soloPageExceptions.includes(targetPage);
-    if (isSoloException) {
+    const canRejoin = isSoloException &&
+      computeComicPageLayout(targetPage, page1Dims, page2Dims, viewerDims, { ignoreSelfSolo: true }) === 'double';
+    if (canRejoin) {
       readerView.classList.add('show-spread-toggle');
       spreadToggleButton.textContent = 'Rejoin';
     }
-    updateTrcGroupVisibility();
-
 
     const filesToRender = [];
     if (layout === 'double') {
@@ -5385,6 +5398,7 @@ async function displayComicPage(pageNumber, alignToSpread = false) {
       filesToRender.push(page1File);
       pagesCurrentlyDisplayed = 1;
     }
+    updateTrcGroupVisibility();
 
     const imagePromises = filesToRender.map(file => file.async('blob')
                                             .then(blob => URL.createObjectURL(blob)));
