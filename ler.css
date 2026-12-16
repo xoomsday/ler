@@ -804,12 +804,18 @@ h1 {
   background-color: #f5f5f5;
 }
 
-#toc-overlay ul.cbz-bookmark-grid .delete-bookmark {
+#toc-overlay ul.cbz-bookmark-grid .bookmark-actions {
   position: absolute;
   top: 0.25em;
   right: 0.25em;
   margin-left: 0;
-  padding: 0.1em 0.4em;
+  gap: 0.2em;
+}
+
+#toc-overlay ul.cbz-bookmark-grid .edit-bookmark,
+#toc-overlay ul.cbz-bookmark-grid .delete-bookmark {
+  margin-left: 0;
+  padding: 0.1em 0.35em;
   line-height: 1.2;
 }
 
@@ -838,15 +844,69 @@ h1 {
   user-select: none;
 }
 
+.bookmark-link-epub {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+  flex: 1;
+  min-width: 0;
+  text-decoration: none;
+  color: inherit;
+}
+
 .bookmark-label {
   font-weight: bold;
   font-size: 0.9em;
+  word-break: break-word;
 }
 
 .bookmark-date {
   font-size: 0.72em;
   color: #666;
   line-height: 1.2;
+}
+
+.bookmark-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+  margin-left: 0.5em;
+  flex-shrink: 0;
+}
+
+.edit-bookmark {
+  background: #eef3f8;
+  border: 1px solid #b8cce0;
+  color: #244a73;
+  cursor: pointer;
+  padding: 0.15em 0.4em;
+}
+
+.bookmark-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25em;
+  width: 100%;
+  margin-top: 0.3em;
+}
+
+.bookmark-title-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.85em;
+  padding: 0.2em 0.35em;
+  border: 1px solid #88a;
+  border-radius: 3px;
+  box-sizing: border-box;
+}
+
+.save-bookmark-title {
+  background: #e6f4ea;
+  border: 1px solid #81c995;
+  color: #137333;
+  cursor: pointer;
+  padding: 0.15em 0.45em;
+  flex-shrink: 0;
 }
 
 #bookmark-preview {
@@ -880,7 +940,7 @@ h1 {
   border: 1px solid #ffaaaa;
   color: #990000;
   cursor: pointer;
-  margin-left: 1em;
+  padding: 0.15em 0.4em;
 }
 
 

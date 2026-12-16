@@ -2542,11 +2542,13 @@ async function generateBookmarksList() {
       const dateString = created.toLocaleString();
       const pageNum = isCbz ? parseInt(bookmark.cfi, 10) : NaN;
       let suppressNextClick = false;
-      let text = bookmark.text;
+      const defaultTitle = isCbz && !Number.isNaN(pageNum)
+        ? `Page ${pageNum + 1}`
+        : 'Bookmark';
+      const rawText = (bookmark.text || '').trim();
+      const label = (rawText && rawText !== 'Bookmark') ? rawText : defaultTitle;
+      let labelSpan = null;
       if (isCbz) {
-        const label = (text && text !== 'Bookmark')
-          ? text
-          : (!Number.isNaN(pageNum) ? `Page ${pageNum + 1}` : 'Bookmark');
         a.className = 'bookmark-link-cbz';
         a.draggable = false;
 
@@ -2627,7 +2629,20 @@ async function generateBookmarksList() {
           a.addEventListener('contextmenu', (event) => event.preventDefault());
         }
 
-        const labelSpan = document.createElement('span');
+        labelSpan = document.createElement('span');
+        labelSpan.className = 'bookmark-label';
+        labelSpan.textContent = label;
+        a.appendChild(labelSpan);
+
+        const dateSpan = document.createElement('span');
+        dateSpan.className = 'bookmark-date';
+        dateSpan.textContent = (!Number.isNaN(pageNum) && label !== defaultTitle)
+          ? `${defaultTitle} · ${dateString}`
+          : dateString;
+        a.appendChild(dateSpan);
+      } else {
+        a.className = 'bookmark-link-epub';
+        labelSpan = document.createElement('span');
         labelSpan.className = 'bookmark-label';
         labelSpan.textContent = label;
         a.appendChild(labelSpan);
@@ -2636,13 +2651,6 @@ async function generateBookmarksList() {
         dateSpan.className = 'bookmark-date';
         dateSpan.textContent = dateString;
         a.appendChild(dateSpan);
-      } else {
-        if (text === 'Bookmark' || !text) {
-          text = `Bookmark from ${dateString}`;
-        } else {
-          text = `${text}... (${dateString})`;
-        }
-        a.textContent = text;
       }
 
       a.addEventListener('click', async (event) => {
@@ -2665,16 +2673,107 @@ async function generateBookmarksList() {
         }
       });
 
+      const actions = document.createElement('div');
+      actions.className = 'bookmark-actions';
+
+      const editButton = document.createElement('button');
+      editButton.type = 'button';
+      editButton.textContent = '✎';
+      editButton.className = 'edit-bookmark';
+      editButton.title = 'Rename bookmark';
+      editButton.setAttribute('aria-label', 'Rename bookmark');
+
       const deleteButton = document.createElement('button');
+      deleteButton.type = 'button';
       deleteButton.textContent = 'X';
       deleteButton.className = 'delete-bookmark';
-      deleteButton.addEventListener('click', async () => {
+      deleteButton.title = 'Delete bookmark';
+      deleteButton.setAttribute('aria-label', 'Delete bookmark');
+      deleteButton.addEventListener('click', async (event) => {
+        event.stopPropagation();
         await deleteBookmark(bookmark.id);
         await generateBookmarksList(); // Refresh list
       });
 
+      editButton.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        hideBookmarkPreview();
+        if (li.querySelector('.bookmark-edit-row')) return;
+
+        const editRow = document.createElement('div');
+        editRow.className = 'bookmark-edit-row';
+
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'bookmark-title-input';
+        input.value = label;
+        input.placeholder = defaultTitle;
+        input.setAttribute('aria-label', 'Bookmark title');
+
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'save-bookmark-title';
+        saveBtn.textContent = '✓';
+        saveBtn.title = 'Save title';
+        saveBtn.setAttribute('aria-label', 'Save title');
+
+        let finished = false;
+        const commit = async () => {
+          if (finished) return;
+          finished = true;
+          await updateBookmarkTitle(bookmark.id, input.value, defaultTitle);
+          await generateBookmarksList();
+        };
+        const cancel = async () => {
+          if (finished) return;
+          finished = true;
+          await generateBookmarksList();
+        };
+
+        editRow.addEventListener('click', (e) => e.stopPropagation());
+        input.addEventListener('keydown', (e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commit();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            cancel();
+          }
+        });
+        input.addEventListener('blur', () => {
+          commit();
+        });
+        saveBtn.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+        });
+        saveBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          commit();
+        });
+
+        editRow.appendChild(input);
+        editRow.appendChild(saveBtn);
+
+        if (isCbz) {
+          if (labelSpan) labelSpan.style.display = 'none';
+          editButton.style.display = 'none';
+          li.appendChild(editRow);
+        } else {
+          a.style.display = 'none';
+          actions.style.display = 'none';
+          li.appendChild(editRow);
+        }
+        input.focus();
+        input.select();
+      });
+
+      actions.appendChild(editButton);
+      actions.appendChild(deleteButton);
+
       li.appendChild(a);
-      li.appendChild(deleteButton);
+      li.appendChild(actions);
       ul.appendChild(li);
     });
     tocOverlay.appendChild(ul);
@@ -3303,6 +3402,27 @@ async function deleteBookmarksByIds(bookmarkIds) {
   });
 }
 
+async function updateBookmarkTitle(bookmarkId, newTitle, fallbackTitle = 'Bookmark') {
+  if (!db || bookmarkId === undefined || bookmarkId === null) return;
+  const trimmed = typeof newTitle === 'string' ? newTitle.trim() : '';
+  const finalTitle = trimmed || fallbackTitle;
+
+  const transaction = db.transaction([STORE_BOOKMARKS_NAME], 'readwrite');
+  const store = transaction.objectStore(STORE_BOOKMARKS_NAME);
+  const request = store.get(bookmarkId);
+  request.onsuccess = () => {
+    const record = request.result;
+    if (!record) return;
+    record.text = finalTitle;
+    store.put(record);
+  };
+
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = event => reject(event.target.error);
+  });
+}
+
 async function deleteBookmark(bookmarkId) {
   return deleteBookmarksByIds([bookmarkId]);
 }
@@ -3594,6 +3714,11 @@ async function handleKeyPress(event) {
   }
   if (event.target && event.target.closest &&
       event.target.closest('#epub-layout-options')) {
+    return;
+  }
+  const targetTag = event.target?.tagName;
+  if (targetTag === 'INPUT' || targetTag === 'TEXTAREA' || targetTag === 'SELECT' ||
+      event.target?.isContentEditable) {
     return;
   }
   event.stopPropagation();
