@@ -37,7 +37,7 @@ let comicBookPages = [];
 let currentComicPage = 0;
 let pagesCurrentlyDisplayed = 1;
 let soloPageExceptions = [];
-let comicInfoPageLayouts = new Map();
+let comicInfoSoloPages = new Set();
 let synth = window.speechSynthesis;
 let currentUtterance = null;
 let isAutoReading = false;
@@ -1800,6 +1800,7 @@ async function closeReader() {
   readerView.removeAttribute('data-direction');
   comicBookPages = [];
   currentComicPage = 0;
+  comicInfoSoloPages = new Set();
 
   displayBooks(); // Refresh the book list
   currentBookId = null;
@@ -5055,11 +5056,107 @@ function updateTrcGroupVisibility() {
   });
 }
 
+async function parseComicInfo(zip, imageFiles) {
+  const result = {
+    title: null,
+    direction: null,
+    writer: null,
+    language: null,
+    soloPages: new Set(),
+    bookmarks: new Map(),
+  };
+  const comicInfoFile = Object.values(zip.files)
+    .find(file => !file.dir && /(?:^|\/)comicinfo\.xml$/i.test(file.name));
+  if (!comicInfoFile) return result;
+
+  try {
+    const xmlString = await comicInfoFile.async('string');
+    const parser = new DOMParser();
+    const xmlDoc = parser.parseFromString(xmlString, 'text/xml');
+    if (xmlDoc.getElementsByTagName('parsererror').length > 0) {
+      console.warn('Ignoring malformed ComicInfo.xml');
+      return result;
+    }
+
+    const readTag = (tag) => {
+      const text = xmlDoc.getElementsByTagName(tag)[0]?.textContent?.trim();
+      return text || null;
+    };
+
+    result.title = readTag('Title');
+    result.writer = readTag('Writer');
+    result.language = readTag('LanguageISO');
+
+    // Standard ComicInfo.xml uses <Manga> (Yes / YesAndRightToLeft / No);
+    // fall back to non-standard <ReadingDirection> for backwards compatibility.
+    const manga = readTag('Manga')?.toLowerCase();
+    if (manga === 'yesandrighttoleft' || manga === 'yes') {
+      result.direction = 'rtl';
+    } else if (manga === 'no') {
+      result.direction = 'ltr';
+    } else {
+      const readingDir = readTag('ReadingDirection')?.toLowerCase();
+      if (readingDir === 'righttoleft' || readingDir === 'rtl') {
+        result.direction = 'rtl';
+      } else if (readingDir === 'lefttoright' || readingDir === 'ltr') {
+        result.direction = 'ltr';
+      }
+    }
+
+    const pagesElement = xmlDoc.getElementsByTagName('Pages')[0];
+    if (pagesElement && Array.isArray(imageFiles)) {
+      const nameToIndex = new Map();
+      const baseNameToIndex = new Map();
+      imageFiles.forEach((file, index) => {
+        nameToIndex.set(file.name, index);
+        const base = file.name.split('/').pop();
+        if (!baseNameToIndex.has(base)) {
+          baseNameToIndex.set(base, index);
+        }
+      });
+
+      const pageElements = pagesElement.getElementsByTagName('Page');
+      for (let i = 0; i < pageElements.length; i++) {
+        const pageElement = pageElements[i];
+        const imageAttr = pageElement.getAttribute('Image')?.trim();
+        if (!imageAttr) continue;
+
+        let pageIndex = -1;
+        if (/^\d+$/.test(imageAttr)) {
+          const parsed = parseInt(imageAttr, 10);
+          if (parsed >= 0 && parsed < imageFiles.length) {
+            pageIndex = parsed;
+          }
+        } else if (nameToIndex.has(imageAttr)) {
+          pageIndex = nameToIndex.get(imageAttr);
+        } else if (baseNameToIndex.has(imageAttr)) {
+          pageIndex = baseNameToIndex.get(imageAttr);
+        }
+        if (pageIndex < 0) continue;
+
+        const doublePageAttr = pageElement.getAttribute('DoublePage')?.trim().toLowerCase();
+        if (doublePageAttr === 'true') {
+          result.soloPages.add(pageIndex);
+        }
+
+        const bookmarkAttr = pageElement.getAttribute('Bookmark')?.trim();
+        if (bookmarkAttr) {
+          result.bookmarks.set(pageIndex, bookmarkAttr);
+        }
+      }
+    }
+  } catch (error) {
+    console.warn('Error parsing ComicInfo.xml:', error);
+  }
+
+  return result;
+}
+
 async function openComicBook(bookRecord, metadata) {
   soloPageExceptions = ((metadata && metadata.soloPageExceptions)
                         ? metadata.soloPageExceptions
                         : []);
-  comicInfoPageLayouts = new Map(); // Clear for new book
+  comicInfoSoloPages = new Set(); // Clear for new book
 
   elementStyle('book-management').display = 'none';
   resetViewerTransform();
@@ -5078,45 +5175,21 @@ async function openComicBook(bookRecord, metadata) {
 
   const zip = await JSZip.loadAsync(bookRecord.data);
 
-  // Look for ComicInfo.xml
-  const comicInfoFile = Object.values(zip.files)
-        .find(file => file.name.toLowerCase().endsWith('comicinfo.xml'));
-  let directionFromComicInfo = 'rtl'; // Default
+  comicBookPages = Object.values(zip.files).filter(file =>
+    !file.dir && /\.(jpe?g|png|gif|webp)$/i.test(file.name)
+  ).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 
-  if (comicInfoFile) {
-    const xmlString = await comicInfoFile.async('string');
-    const parser = new DOMParser();
-    const xmlDoc = parser.parseFromString(xmlString, "text/xml");
-    const title = xmlDoc.getElementsByTagName('Title')[0]?.textContent;
-    if (title) {
-      document.getElementById('book-title-display').textContent = title;
-    }
-    const direction = xmlDoc.getElementsByTagName('ReadingDirection')[0]?.textContent;
-    if (direction && direction.toLowerCase() !== 'righttoleft') {
-      directionFromComicInfo = 'ltr';
-    }
-
-    // Parse page layout information
-    const pagesElement = xmlDoc.getElementsByTagName('Pages')[0];
-    if (pagesElement) {
-      const pageElements = pagesElement.getElementsByTagName('Page');
-      for (let i = 0; i < pageElements.length; i++) {
-        const pageElement = pageElements[i];
-        const imageAttribute = pageElement.getAttribute('Image');
-        const doublePageAttribute = pageElement.getAttribute('DoublePage');
-
-        if (imageAttribute && doublePageAttribute === 'true') {
-          comicInfoPageLayouts.set(imageAttribute, 'double');
-        }
-      }
-    }
+  const comicInfo = await parseComicInfo(zip, comicBookPages);
+  if (comicInfo.title) {
+    document.getElementById('book-title-display').textContent = comicInfo.title;
   }
+  comicInfoSoloPages = comicInfo.soloPages;
 
   // Set direction based on priority: 1. Saved Metadata, 2. ComicInfo, 3. Default
   if (metadata && metadata.direction) {
     currentBookDirection = metadata.direction;
   } else {
-    currentBookDirection = directionFromComicInfo;
+    currentBookDirection = comicInfo.direction || 'rtl';
   }
 
   document.getElementById('reader-view').dataset.direction = currentBookDirection;
@@ -5132,23 +5205,9 @@ async function openComicBook(bookRecord, metadata) {
   };
   slider.addEventListener('input', currentSliderInputHandler);
 
-  comicBookPages = Object.values(zip.files).filter(file =>
-    !file.dir && /\.(jpe?g|png|gif|webp)$/i.test(file.name)
-  ).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-
   slider.max = comicBookPages.length - 1;
   totalLabel.textContent = comicBookPages.length;
   updateProgressBookmarkMarkers();
-
-  // Now that comicBookPages is populated,
-  // resolve filenames to indices for comicInfoPageLayouts
-  const resolvedComicInfoPageLayouts = new Map();
-  comicBookPages.forEach((file, index) => {
-    if (comicInfoPageLayouts.get(file.name)) {
-      resolvedComicInfoPageLayouts.set(index, comicInfoPageLayouts.get(file.name));
-    }
-  });
-  comicInfoPageLayouts = resolvedComicInfoPageLayouts;
 
   currentComicPage = 0;
   if (metadata && metadata.lastLocation) {
@@ -5188,9 +5247,11 @@ function computeComicPageLayout(pageNumber, page1Dims, page2Dims, viewerDims) {
   if (pageNumber === 0 || !page2Dims) {
     return 'single';
   }
-  // 2. Level 2: Explicit Metadata from ComicInfo.xml (Second Priority)
-  if (comicInfoPageLayouts.get(pageNumber) === 'double') {
-    return 'double';
+  // 2. Level 2: Explicit DoublePage metadata from ComicInfo.xml
+  // A page marked DoublePage="true" is already a 2-page spread, so show it
+  // solo and do not pair the preceding page with it.
+  if (comicInfoSoloPages.has(pageNumber) || comicInfoSoloPages.has(pageNumber + 1)) {
+    return 'single';
   }
   // 3. Level 3: Automatic "Wasted Pixel" Calculation in landscape (Lowest Priority)
   if (viewerDims.width > viewerDims.height) {
@@ -5218,10 +5279,12 @@ function findCandidateComicSpreadStart(pageNumber, viewerDims) {
   let i = 0;
   while (i < pageNumber) {
     const canPair = (
+      isLandscape &&
       i > 0 &&
       i + 1 < comicBookPages.length &&
       !soloPageExceptions.includes(i) &&
-      (comicInfoPageLayouts.get(i) === 'double' || isLandscape)
+      !comicInfoSoloPages.has(i) &&
+      !comicInfoSoloPages.has(i + 1)
     );
     const step = canPair ? 2 : 1;
     if (i + step > pageNumber) {
