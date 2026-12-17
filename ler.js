@@ -2171,6 +2171,7 @@ function applyEffectiveEpubDirection(doc = null) {
   document.getElementById('reader-view').dataset.direction = nextDir;
   if (changed) {
     updateProgressBookmarkMarkers();
+    updateProgressJumpMarkers();
   }
 }
 
@@ -2480,17 +2481,31 @@ function revokeBookmarkThumbUrls() {
 function getCurrentJumpLocation() {
   if (currentBookType === 'cbz') {
     if (comicBookPages.length === 0) return null;
+    const max = comicBookPages.length - 1;
+    const ratio = max > 0 ? currentComicPage / max : 0;
     return {
       type: 'cbz',
       page: currentComicPage,
       label: `Page ${currentComicPage + 1}`,
+      ratio,
     };
   }
   if (currentBookType === 'epub' && currentView) {
-    const cfi = getEpubLocationCfi(currentView.lastLocation);
+    const loc = currentView.lastLocation;
+    const cfi = getEpubLocationCfi(loc);
     if (!cfi) return null;
     const label = document.getElementById('progress-current-label')?.textContent?.trim() || 'previous location';
-    return { type: 'epub', cfi, label };
+    let ratio = null;
+    if (currentView.isFixedLayout) {
+      const total = loc?.section?.total || currentBook?.sections?.length || 0;
+      const cur = loc?.section?.current;
+      if (Number.isFinite(cur) && total > 0) {
+        ratio = total > 1 ? cur / (total - 1) : 0;
+      }
+    } else if (Number.isFinite(loc?.fraction)) {
+      ratio = Math.max(0, Math.min(1, loc.fraction));
+    }
+    return { type: 'epub', cfi, label, ratio };
   }
   return null;
 }
@@ -2498,6 +2513,59 @@ function getCurrentJumpLocation() {
 function sameJumpLocation(a, b) {
   if (!a || !b || a.type !== b.type) return false;
   return a.type === 'cbz' ? a.page === b.page : a.cfi === b.cfi;
+}
+
+function updateProgressJumpMarkers() {
+  const container = document.getElementById('progress-jump-markers');
+  if (!container) return;
+  container.innerHTML = '';
+
+  const readerView = document.getElementById('reader-view');
+  if (!readerView || !currentBookId || readerView.style.display === 'none') {
+    return;
+  }
+
+  const isRtl = readerView.dataset.direction === 'rtl';
+  const entries = [
+    {
+      loc: jumpBackStack[jumpBackStack.length - 1],
+      cls: 'jump-back',
+      prefix: 'Back to',
+      shortcut: 'Alt+←',
+      action: jumpBack,
+    },
+    {
+      loc: jumpForwardStack[jumpForwardStack.length - 1],
+      cls: 'jump-forward',
+      prefix: 'Forward to',
+      shortcut: 'Alt+→',
+      action: jumpForward,
+    },
+  ];
+
+  const fragment = document.createDocumentFragment();
+  for (const { loc, cls, prefix, shortcut, action } of entries) {
+    if (!loc || !Number.isFinite(loc.ratio)) continue;
+    const clamped = Math.max(0, Math.min(1, loc.ratio));
+    const title = `${prefix} ${loc.label} (${shortcut})`;
+    const marker = document.createElement('button');
+    marker.type = 'button';
+    marker.className = `progress-jump-marker ${cls}`;
+    marker.title = title;
+    marker.setAttribute('aria-label', title);
+    if (isRtl) {
+      marker.style.right = `${clamped * 100}%`;
+    } else {
+      marker.style.left = `${clamped * 100}%`;
+    }
+    marker.addEventListener('click', async (event) => {
+      event.stopPropagation();
+      resetControlsTimerIfActive();
+      await action();
+    });
+    fragment.appendChild(marker);
+  }
+  container.appendChild(fragment);
 }
 
 function updateJumpHistoryButtons() {
@@ -2514,6 +2582,7 @@ function updateJumpHistoryButtons() {
     fwdBtn.title = topFwd ? `Forward to ${topFwd.label} (Alt+→)` : 'Jump forward (Alt+→)';
   }
   updateTrcGroupVisibility();
+  updateProgressJumpMarkers();
 }
 
 function clearJumpHistory() {

@@ -23,7 +23,8 @@ body.dark-mode {
   border-color: #555;
 }
 
-.dark-mode #reader-controls .progress-bookmark-marker {
+.dark-mode #reader-controls .progress-bookmark-marker,
+.dark-mode #reader-controls .progress-jump-marker {
   background-color: transparent;
   border: none;
 }
