@@ -72,6 +72,12 @@ let isLoadingBooks = false;
 let currentDisplayBooksTaskId = 0;
 let titleSearchDebounceTimer = null;
 let isComposingTitleSearch = false;
+const MAX_JUMP_HISTORY = 20;
+let jumpBackStack = [];
+let jumpForwardStack = [];
+let sliderJumpRecorded = false;
+let sliderStartValue = null;
+let isApplyingJumpHistory = false;
 let currentSliderInputHandler = null;
 
 let rubyMRUCache = new Map();
@@ -1072,6 +1078,28 @@ window.addEventListener('load', async () => {
   addCallback('close-reader', 'click', closeReader);
   addCallback('toc-button', 'click', toggleToc);
   addCallback('bookmark-button', 'click', toggleBookmarksOverlay);
+  addCallback('jump-back-button', 'click', (event) => {
+    event.stopPropagation();
+    jumpBack();
+  });
+  addCallback('jump-forward-button', 'click', (event) => {
+    event.stopPropagation();
+    jumpForward();
+  });
+  const progressSlider = document.getElementById('progress-slider');
+  if (progressSlider) {
+    const captureSliderStart = () => {
+      if (!sliderJumpRecorded) {
+        sliderStartValue = progressSlider.value;
+      }
+    };
+    progressSlider.addEventListener('pointerdown', captureSliderStart);
+    progressSlider.addEventListener('touchstart', captureSliderStart, { passive: true });
+    progressSlider.addEventListener('focus', captureSliderStart);
+    progressSlider.addEventListener('change', endSliderJump);
+    progressSlider.addEventListener('pointerup', endSliderJump);
+    progressSlider.addEventListener('blur', endSliderJump);
+  }
 
   addCallback('font-size-dec', 'click', decreaseFontSize);
   addCallback('font-size-inc', 'click', increaseFontSize);
@@ -1790,6 +1818,7 @@ async function closeReader() {
   document.getElementById('viewer').innerHTML = '';
   clearPageBookmarkIndicators();
   clearProgressBookmarkMarkers();
+  clearJumpHistory();
   // Restore scrolling for the main view
   document.body.style.overflow = '';
   // Restore flex display
@@ -2448,6 +2477,150 @@ function revokeBookmarkThumbUrls() {
   activeBookmarkThumbUrls = [];
 }
 
+function getCurrentJumpLocation() {
+  if (currentBookType === 'cbz') {
+    if (comicBookPages.length === 0) return null;
+    return {
+      type: 'cbz',
+      page: currentComicPage,
+      label: `Page ${currentComicPage + 1}`,
+    };
+  }
+  if (currentBookType === 'epub' && currentView) {
+    const cfi = getEpubLocationCfi(currentView.lastLocation);
+    if (!cfi) return null;
+    const label = document.getElementById('progress-current-label')?.textContent?.trim() || 'previous location';
+    return { type: 'epub', cfi, label };
+  }
+  return null;
+}
+
+function sameJumpLocation(a, b) {
+  if (!a || !b || a.type !== b.type) return false;
+  return a.type === 'cbz' ? a.page === b.page : a.cfi === b.cfi;
+}
+
+function updateJumpHistoryButtons() {
+  const backBtn = document.getElementById('jump-back-button');
+  const fwdBtn = document.getElementById('jump-forward-button');
+  if (backBtn) {
+    const topBack = jumpBackStack[jumpBackStack.length - 1];
+    backBtn.style.display = topBack ? '' : 'none';
+    backBtn.title = topBack ? `Back to ${topBack.label} (Alt+←)` : 'Jump back (Alt+←)';
+  }
+  if (fwdBtn) {
+    const topFwd = jumpForwardStack[jumpForwardStack.length - 1];
+    fwdBtn.style.display = topFwd ? '' : 'none';
+    fwdBtn.title = topFwd ? `Forward to ${topFwd.label} (Alt+→)` : 'Jump forward (Alt+→)';
+  }
+  updateTrcGroupVisibility();
+}
+
+function clearJumpHistory() {
+  jumpBackStack = [];
+  jumpForwardStack = [];
+  sliderJumpRecorded = false;
+  sliderStartValue = null;
+  updateJumpHistoryButtons();
+}
+
+function pushJumpOrigin(origin) {
+  if (!origin || isApplyingJumpHistory) return;
+  const top = jumpBackStack[jumpBackStack.length - 1];
+  if (sameJumpLocation(top, origin)) return;
+  jumpBackStack.push(origin);
+  if (jumpBackStack.length > MAX_JUMP_HISTORY) {
+    jumpBackStack.shift();
+  }
+  jumpForwardStack = [];
+  updateJumpHistoryButtons();
+}
+
+async function performJump(jumpFn) {
+  const origin = getCurrentJumpLocation();
+  await jumpFn();
+  const after = getCurrentJumpLocation();
+  if (origin && !sameJumpLocation(origin, after)) {
+    pushJumpOrigin(origin);
+  }
+}
+
+function beginSliderJump() {
+  if (sliderJumpRecorded || isApplyingJumpHistory) return;
+  const origin = getCurrentJumpLocation();
+  if (!origin) return;
+  sliderJumpRecorded = true;
+  pushJumpOrigin(origin);
+}
+
+function endSliderJump() {
+  if (!sliderJumpRecorded) return;
+  sliderJumpRecorded = false;
+  const slider = document.getElementById('progress-slider');
+  const returnedToStart = slider && (
+    (sliderStartValue !== null && slider.value === sliderStartValue) ||
+    (currentBookType === 'cbz' &&
+      jumpBackStack.length > 0 &&
+      Number(slider.value) === jumpBackStack[jumpBackStack.length - 1].page)
+  );
+  sliderStartValue = null;
+  if (returnedToStart && jumpBackStack.length > 0) {
+    jumpBackStack.pop();
+    updateJumpHistoryButtons();
+  }
+}
+
+async function navigateToJumpLocation(loc) {
+  if (!loc) return;
+  if (loc.type === 'cbz') {
+    await displayComicPage(loc.page, true);
+  } else if (loc.type === 'epub') {
+    await gotoCFI(loc.cfi);
+  }
+}
+
+async function jumpBack() {
+  if (isApplyingJumpHistory || jumpBackStack.length === 0) return;
+  sliderJumpRecorded = false;
+  const current = getCurrentJumpLocation();
+  const target = jumpBackStack.pop();
+  if (current && !sameJumpLocation(current, target)) {
+    jumpForwardStack.push(current);
+    if (jumpForwardStack.length > MAX_JUMP_HISTORY) {
+      jumpForwardStack.shift();
+    }
+  }
+  isApplyingJumpHistory = true;
+  try {
+    await navigateToJumpLocation(target);
+  } finally {
+    isApplyingJumpHistory = false;
+    updateJumpHistoryButtons();
+    resetControlsTimerIfActive();
+  }
+}
+
+async function jumpForward() {
+  if (isApplyingJumpHistory || jumpForwardStack.length === 0) return;
+  sliderJumpRecorded = false;
+  const current = getCurrentJumpLocation();
+  const target = jumpForwardStack.pop();
+  if (current && !sameJumpLocation(current, target)) {
+    jumpBackStack.push(current);
+    if (jumpBackStack.length > MAX_JUMP_HISTORY) {
+      jumpBackStack.shift();
+    }
+  }
+  isApplyingJumpHistory = true;
+  try {
+    await navigateToJumpLocation(target);
+  } finally {
+    isApplyingJumpHistory = false;
+    updateJumpHistoryButtons();
+    resetControlsTimerIfActive();
+  }
+}
+
 function buildTocList(items) {
   const ul = document.createElement('ul');
   items.forEach((item) => {
@@ -2456,9 +2629,9 @@ function buildTocList(items) {
       const a = document.createElement('a');
       a.textContent = item.label;
       a.href = item.href;
-      a.addEventListener('click', (event) => {
+      a.addEventListener('click', async (event) => {
         event.preventDefault();
-        currentView?.goTo(item.href);
+        await performJump(() => currentView?.goTo(item.href));
         toggleOverlay('toc'); // Close after selection
       });
       li.appendChild(a);
@@ -2502,7 +2675,7 @@ function generateToc() {
       a.appendChild(pageSpan);
       a.addEventListener('click', async (event) => {
         event.preventDefault();
-        await displayComicPage(entry.pageIndex, true);
+        await performJump(() => displayComicPage(entry.pageIndex, true));
         toggleOverlay('toc');
       });
       li.appendChild(a);
@@ -2694,13 +2867,15 @@ async function generateBookmarksList() {
           return;
         }
         try {
-          if (isCbz) {
-            if (!Number.isNaN(pageNum) && pageNum >= 0 && pageNum < comicBookPages.length) {
-              await displayComicPage(pageNum, true);
+          await performJump(async () => {
+            if (isCbz) {
+              if (!Number.isNaN(pageNum) && pageNum >= 0 && pageNum < comicBookPages.length) {
+                await displayComicPage(pageNum, true);
+              }
+            } else {
+              await gotoCFI(bookmark.cfi);
             }
-          } else {
-            await gotoCFI(bookmark.cfi);
-          }
+          });
           toggleOverlay('bookmarks');
         } catch (e) {
           console.error("Error navigating to bookmark:", e);
@@ -3020,11 +3195,13 @@ async function updateProgressBookmarkMarkers() {
     marker.addEventListener('click', async (event) => {
       event.stopPropagation();
       resetControlsTimerIfActive();
-      if (isCbz) {
-        await displayComicPage(pageNum, true);
-      } else {
-        await gotoCFI(bookmark.cfi);
-      }
+      await performJump(async () => {
+        if (isCbz) {
+          await displayComicPage(pageNum, true);
+        } else {
+          await gotoCFI(bookmark.cfi);
+        }
+      });
     });
     fragment.appendChild(marker);
   });
@@ -3717,6 +3894,7 @@ function generateHelpContent(bookType) {
       { key: 'm', description: 'Toggle Bookmarks' },
       { key: 'b', description: 'Add bookmark' },
       { key: 'B', description: 'Remove bookmark' },
+      { key: 'Alt+← / Alt+→', description: 'Jump back / forward' },
       { key: '?', description: 'Show/hide this help' }
     ];
   } else { // epub
@@ -3730,6 +3908,7 @@ function generateHelpContent(bookType) {
       { key: 'm', description: 'Toggle TOC/Bookmark' },
       { key: 'b', description: 'Add bookmark' },
       { key: 'B', description: 'Remove bookmark' },
+      { key: 'Alt+← / Alt+→', description: 'Jump back / forward' },
       { key: '?', description: 'Show/hide this help' }
     ];
   }
@@ -3754,6 +3933,20 @@ async function handleKeyPress(event) {
   if (targetTag === 'INPUT' || targetTag === 'TEXTAREA' || targetTag === 'SELECT' ||
       event.target?.isContentEditable) {
     return;
+  }
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      event.stopPropagation();
+      await jumpBack();
+      return;
+    }
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      event.stopPropagation();
+      await jumpForward();
+      return;
+    }
   }
   event.stopPropagation();
 
@@ -5747,6 +5940,7 @@ async function parseComicInfo(zip, imageFiles) {
 async function openComicBook(bookRecord, metadata) {
   soloPageExceptions = [];
   comicInfoTocEntries = [];
+  clearJumpHistory();
 
   elementStyle('book-management').display = 'none';
   resetViewerTransform();
@@ -5823,6 +6017,7 @@ async function openComicBook(bookRecord, metadata) {
   const totalLabel = document.getElementById('progress-total-label');
 
   currentSliderInputHandler = () => {
+    beginSliderJump();
     const pageNum = parseInt(slider.value, 10);
     displayComicPage(pageNum, true);
   };
@@ -6118,6 +6313,7 @@ function getFromDB(storeName, key) {
 async function openRendition(bookData, metadata) {
   const openId = ++currentEpubOpenId;
   destroyCurrentEpubView();
+  clearJumpHistory();
 
   // Reset settings to default before applying book-specific ones
   currentFontSize = 100;
@@ -6204,6 +6400,7 @@ async function openRendition(bookData, metadata) {
 
   currentSliderInputHandler = async () => {
     if (!currentView || !currentBook) return;
+    beginSliderJump();
     const value = Number(slider.value);
     const max = Number(slider.max);
     if (currentView.isFixedLayout) {
@@ -6213,6 +6410,10 @@ async function openRendition(bookData, metadata) {
     }
   };
   slider.addEventListener('input', currentSliderInputHandler);
+
+  view.addEventListener('link', () => {
+    pushJumpOrigin(getCurrentJumpLocation());
+  });
 
   view.addEventListener('relocate', ({ detail }) => {
     consumePendingPageSlideIn();
