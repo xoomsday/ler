@@ -39,6 +39,9 @@ let currentComicPage = 0;
 let pagesCurrentlyDisplayed = 1;
 let soloPageExceptions = [];
 let comicInfoTocEntries = [];
+let cbzTocBookmarkEntries = [];
+let removedCbzTocPages = new Set();
+let isEditingCbzToc = false;
 let synth = window.speechSynthesis;
 let currentUtterance = null;
 let isAutoReading = false;
@@ -146,6 +149,7 @@ function hideControls() {
   if (tocOverlay) {
     tocOverlay.style.display = 'none';
     tocOverlay.dataset.content = '';
+    isEditingCbzToc = false;
     revokeBookmarkThumbUrls();
   }
 }
@@ -1835,6 +1839,9 @@ async function closeReader() {
   comicBookPages = [];
   currentComicPage = 0;
   comicInfoTocEntries = [];
+  cbzTocBookmarkEntries = [];
+  removedCbzTocPages = new Set();
+  isEditingCbzToc = false;
 
   displayBooks(); // Refresh the book list
   currentBookId = null;
@@ -2413,6 +2420,7 @@ function toggleOverlay(type) {
     // Hide the overlay and restart the auto-hide timer
     tocOverlay.style.display = 'none';
     tocOverlay.dataset.content = '';
+    isEditingCbzToc = false;
     revokeBookmarkThumbUrls();
     showControls();
   } else {
@@ -2424,6 +2432,7 @@ function toggleOverlay(type) {
     elementStyle('help-overlay').display = 'none';
     tocOverlay.style.display = 'block';
     tocOverlay.dataset.content = type;
+    if (type !== 'toc') isEditingCbzToc = false;
     updateTocOverlayPosition();
     if (type === 'toc') {
       generateToc();
@@ -2519,8 +2528,107 @@ function sameJumpLocation(a, b) {
   return a.type === 'cbz' ? a.page === b.page : a.cfi === b.cfi;
 }
 
+function buildEffectiveCbzTocMap(comicInfoBookmarks, userBookmarks, removedPages, pageCount) {
+  const removed = removedPages instanceof Set
+    ? removedPages
+    : new Set(Array.isArray(removedPages) ? removedPages : []);
+  const tocMap = new Map();
+  if (comicInfoBookmarks) {
+    for (const [pageIdx, label] of comicInfoBookmarks.entries()) {
+      if (pageIdx >= 0 && pageIdx < pageCount && label && !removed.has(pageIdx)) {
+        tocMap.set(pageIdx, label);
+      }
+    }
+  }
+  for (const bookmark of (userBookmarks || [])) {
+    if (!bookmark.isToc) continue;
+    const pageIdx = parseInt(bookmark.cfi, 10);
+    if (Number.isNaN(pageIdx) || pageIdx < 0 || pageIdx >= pageCount) continue;
+    const rawText = (bookmark.text || '').trim();
+    const label = (rawText && rawText !== 'Bookmark') ? rawText : `Page ${pageIdx + 1}`;
+    tocMap.set(pageIdx, label);
+  }
+  return tocMap;
+}
+
 function getEffectiveCbzTocEntries() {
-  return comicInfoTocEntries;
+  const byPage = new Map();
+  for (const entry of comicInfoTocEntries) {
+    if (!removedCbzTocPages.has(entry.pageIndex)) {
+      byPage.set(entry.pageIndex, {
+        pageIndex: entry.pageIndex,
+        label: entry.label,
+        source: 'baked',
+      });
+    }
+  }
+  for (const entry of cbzTocBookmarkEntries) {
+    byPage.set(entry.pageIndex, entry);
+  }
+  return Array.from(byPage.values()).sort((a, b) => a.pageIndex - b.pageIndex);
+}
+
+async function saveRemovedCbzTocPages() {
+  if (!db || !currentBookId || currentBookType !== 'cbz') return;
+  const sorted = Array.from(removedCbzTocPages).sort((a, b) => a - b);
+  const transaction = db.transaction([STORE_METADATA_NAME], 'readwrite');
+  const store = transaction.objectStore(STORE_METADATA_NAME);
+  const request = store.get(currentBookId);
+  request.onsuccess = () => {
+    const data = request.result || { bookId: currentBookId };
+    if (sorted.length > 0) {
+      data.removedTocPages = sorted;
+    } else {
+      delete data.removedTocPages;
+    }
+    store.put(data);
+  };
+  await new Promise((resolve, reject) => {
+    transaction.oncomplete = resolve;
+    transaction.onerror = reject;
+  });
+}
+
+async function refreshCbzTocState() {
+  const readerView = document.getElementById('reader-view');
+  if (currentBookType !== 'cbz' || !currentBookId) {
+    cbzTocBookmarkEntries = [];
+    if (readerView) readerView.classList.remove('has-cbz-toc');
+    clearProgressTocMarkers();
+    return;
+  }
+  const bookId = currentBookId;
+  let bookmarks = [];
+  try {
+    bookmarks = await getBookmarksForBook(bookId);
+  } catch (e) {
+    console.error('Error refreshing CBZ ToC bookmarks:', e);
+  }
+  if (currentBookType !== 'cbz' || currentBookId !== bookId) return;
+
+  cbzTocBookmarkEntries = bookmarks
+    .filter(b => Boolean(b.isToc))
+    .map(b => {
+      const pageIndex = parseInt(b.cfi, 10);
+      if (Number.isNaN(pageIndex) || pageIndex < 0 || pageIndex >= comicBookPages.length) {
+        return null;
+      }
+      const rawText = (b.text || '').trim();
+      const label = (rawText && rawText !== 'Bookmark') ? rawText : `Page ${pageIndex + 1}`;
+      return { pageIndex, label, source: 'bookmark', bookmarkId: b.id };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.pageIndex - b.pageIndex);
+
+  const hasToc = getEffectiveCbzTocEntries().length > 0 || removedCbzTocPages.size > 0;
+  if (readerView) readerView.classList.toggle('has-cbz-toc', hasToc);
+  updateTrcGroupVisibility();
+  updateProgressTocMarkers();
+
+  const tocOverlay = document.getElementById('toc-overlay');
+  if (tocOverlay && tocOverlay.style.display !== 'none' && tocOverlay.dataset.content === 'toc') {
+    generateToc();
+  }
 }
 
 function clearProgressTocMarkers() {
@@ -2849,35 +2957,109 @@ function generateToc() {
   const tocOverlay = document.getElementById('toc-overlay');
   tocOverlay.innerHTML = '<h3>Table of Contents</h3>';
   if (currentBookType === 'cbz') {
-    if (comicInfoTocEntries.length === 0) {
-      const p = document.createElement('p');
-      p.textContent = 'No table of contents.';
-      tocOverlay.appendChild(p);
-      return;
-    }
-    const ul = document.createElement('ul');
-    comicInfoTocEntries.forEach(entry => {
-      const li = document.createElement('li');
-      const a = document.createElement('a');
-      a.href = '#';
-      a.className = 'cbz-toc-link';
-      const labelSpan = document.createElement('span');
-      labelSpan.className = 'cbz-toc-label';
-      labelSpan.textContent = entry.label;
-      const pageSpan = document.createElement('span');
-      pageSpan.className = 'cbz-toc-page';
-      pageSpan.textContent = `p.${entry.pageIndex + 1}`;
-      a.appendChild(labelSpan);
-      a.appendChild(pageSpan);
-      a.addEventListener('click', async (event) => {
-        event.preventDefault();
-        await performJump(() => displayComicPage(entry.pageIndex, true));
-        toggleOverlay('toc');
+    const entries = getEffectiveCbzTocEntries();
+    const removedCount = removedCbzTocPages.size;
+    tocOverlay.innerHTML = '';
+
+    const header = document.createElement('div');
+    header.className = 'toc-header';
+    const heading = document.createElement('h3');
+    heading.textContent = 'Table of Contents';
+    header.appendChild(heading);
+
+    if (entries.length > 0 || removedCount > 0) {
+      const editToggle = document.createElement('button');
+      editToggle.type = 'button';
+      editToggle.className = 'toc-edit-toggle';
+      editToggle.textContent = isEditingCbzToc ? 'Done' : 'Edit';
+      editToggle.addEventListener('click', (event) => {
+        event.stopPropagation();
+        isEditingCbzToc = !isEditingCbzToc;
+        generateToc();
       });
-      li.appendChild(a);
-      ul.appendChild(li);
-    });
-    tocOverlay.appendChild(ul);
+      header.appendChild(editToggle);
+    } else {
+      isEditingCbzToc = false;
+    }
+    tocOverlay.appendChild(header);
+
+    if (entries.length === 0) {
+      const p = document.createElement('p');
+      p.textContent = removedCount > 0
+        ? 'All table of contents entries are marked for removal.'
+        : 'No table of contents.';
+      tocOverlay.appendChild(p);
+    } else {
+      const ul = document.createElement('ul');
+      entries.forEach(entry => {
+        const li = document.createElement('li');
+        const a = document.createElement('a');
+        a.href = '#';
+        a.className = 'cbz-toc-link';
+        const labelWrap = document.createElement('span');
+        labelWrap.className = 'cbz-toc-label-wrap';
+        const labelSpan = document.createElement('span');
+        labelSpan.className = 'cbz-toc-label';
+        labelSpan.textContent = entry.label;
+        labelWrap.appendChild(labelSpan);
+        if (entry.source === 'bookmark') {
+          const badge = document.createElement('span');
+          badge.className = 'cbz-toc-pending';
+          badge.textContent = 'draft';
+          badge.title = 'From bookmark — run Update ComicInfo to save into CBZ';
+          labelWrap.appendChild(badge);
+        }
+        const pageSpan = document.createElement('span');
+        pageSpan.className = 'cbz-toc-page';
+        pageSpan.textContent = `p.${entry.pageIndex + 1}`;
+        a.appendChild(labelWrap);
+        a.appendChild(pageSpan);
+        a.addEventListener('click', async (event) => {
+          event.preventDefault();
+          await performJump(() => displayComicPage(entry.pageIndex, true));
+          toggleOverlay('toc');
+        });
+        li.appendChild(a);
+
+        if (isEditingCbzToc) {
+          const removeBtn = document.createElement('button');
+          removeBtn.type = 'button';
+          removeBtn.className = 'cbz-toc-remove';
+          removeBtn.textContent = 'X';
+          removeBtn.title = entry.source === 'bookmark'
+            ? 'Unmark bookmark as ToC entry'
+            : 'Remove ToC entry';
+          removeBtn.setAttribute('aria-label', removeBtn.title);
+          removeBtn.addEventListener('click', async (event) => {
+            event.stopPropagation();
+            if (entry.source === 'bookmark') {
+              await updateBookmarkIsToc(entry.bookmarkId, false);
+            } else {
+              removedCbzTocPages.add(entry.pageIndex);
+              await saveRemovedCbzTocPages();
+              await refreshCbzTocState();
+            }
+          });
+          li.appendChild(removeBtn);
+        }
+        ul.appendChild(li);
+      });
+      tocOverlay.appendChild(ul);
+    }
+
+    if (isEditingCbzToc && removedCount > 0) {
+      const restoreBtn = document.createElement('button');
+      restoreBtn.type = 'button';
+      restoreBtn.className = 'toc-restore-btn';
+      restoreBtn.textContent = `Restore removed (${removedCount})`;
+      restoreBtn.addEventListener('click', async (event) => {
+        event.stopPropagation();
+        removedCbzTocPages.clear();
+        await saveRemovedCbzTocPages();
+        await refreshCbzTocState();
+      });
+      tocOverlay.appendChild(restoreBtn);
+    }
     return;
   }
   const toc = currentBook?.toc ?? [];
@@ -3174,6 +3356,21 @@ async function generateBookmarksList() {
         input.select();
       });
 
+      if (isCbz) {
+        const tocBtn = document.createElement('button');
+        tocBtn.type = 'button';
+        tocBtn.textContent = 'ToC';
+        tocBtn.className = `toggle-toc-bookmark${bookmark.isToc ? ' active' : ''}`;
+        tocBtn.setAttribute('aria-pressed', bookmark.isToc ? 'true' : 'false');
+        tocBtn.title = bookmark.isToc ? 'Remove from Table of Contents' : 'Include in Table of Contents';
+        tocBtn.setAttribute('aria-label', tocBtn.title);
+        tocBtn.addEventListener('click', async (event) => {
+          event.stopPropagation();
+          await updateBookmarkIsToc(bookmark.id, !bookmark.isToc);
+          await generateBookmarksList();
+        });
+        actions.appendChild(tocBtn);
+      }
       actions.appendChild(editButton);
       actions.appendChild(deleteButton);
 
@@ -3786,6 +3983,9 @@ async function addNewBookmark(target = null) {
     transaction.oncomplete = () => {
       updatePageBookmarkIndicators();
       updateProgressBookmarkMarkers();
+      if (currentBookType === 'cbz') {
+        refreshCbzTocState();
+      }
       resolve();
     };
     transaction.onerror = event => reject(event.target.error);
@@ -3803,6 +4003,9 @@ async function deleteBookmarksByIds(bookmarkIds) {
     transaction.oncomplete = () => {
       updatePageBookmarkIndicators();
       updateProgressBookmarkMarkers();
+      if (currentBookType === 'cbz') {
+        refreshCbzTocState();
+      }
       resolve();
     };
     transaction.onerror = event => reject(event.target.error);
@@ -3825,9 +4028,38 @@ async function updateBookmarkTitle(bookmarkId, newTitle, fallbackTitle = 'Bookma
   };
 
   return new Promise((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
+    transaction.oncomplete = async () => {
+      if (currentBookType === 'cbz') {
+        await refreshCbzTocState();
+      }
+      resolve();
+    };
     transaction.onerror = event => reject(event.target.error);
   });
+}
+
+async function updateBookmarkIsToc(bookmarkId, isToc) {
+  if (!db || bookmarkId === undefined || bookmarkId === null) return;
+  const transaction = db.transaction([STORE_BOOKMARKS_NAME], 'readwrite');
+  const store = transaction.objectStore(STORE_BOOKMARKS_NAME);
+  const request = store.get(bookmarkId);
+  request.onsuccess = () => {
+    const record = request.result;
+    if (!record) return;
+    if (isToc) {
+      record.isToc = true;
+    } else {
+      delete record.isToc;
+    }
+    store.put(record);
+  };
+  await new Promise((resolve, reject) => {
+    transaction.oncomplete = resolve;
+    transaction.onerror = event => reject(event.target.error);
+  });
+  if (currentBookType === 'cbz') {
+    await refreshCbzTocState();
+  }
 }
 
 async function deleteBookmark(bookmarkId) {
@@ -4737,6 +4969,8 @@ function buildUpdatedComicInfoXml(existingXmlString, {
 
     if (bookmarks.has(i)) {
       pageEl.setAttribute('Bookmark', bookmarks.get(i));
+    } else {
+      pageEl.removeAttribute('Bookmark');
     }
 
     // Keep <Page> only if it carries metadata beyond the Image index
@@ -4828,20 +5062,22 @@ async function updateComicInfo(bookId) {
       }
     }
 
-    // Merge ComicInfo.xml bookmarks with user bookmarks (user bookmarks win on same page)
-    const mergedBookmarks = new Map();
-    for (const [pageIdx, label] of comicInfo.bookmarks.entries()) {
-      if (pageIdx >= 0 && pageIdx < imageFiles.length && label) {
-        mergedBookmarks.set(pageIdx, label);
-      }
-    }
-    for (const bookmark of (bookBookmarks || [])) {
-      const pageIdx = parseInt(bookmark.cfi, 10);
-      if (Number.isNaN(pageIdx) || pageIdx < 0 || pageIdx >= imageFiles.length) continue;
-      const rawText = (bookmark.text || '').trim();
-      const label = (rawText && rawText !== 'Bookmark') ? rawText : `Page ${pageIdx + 1}`;
-      mergedBookmarks.set(pageIdx, label);
-    }
+    // Merge ComicInfo.xml bookmarks (minus removedTocPages) with isToc user bookmarks
+    const removedPages = Array.isArray(meta.removedTocPages) ? meta.removedTocPages : [];
+    const mergedBookmarks = buildEffectiveCbzTocMap(
+      comicInfo.bookmarks,
+      bookBookmarks,
+      removedPages,
+      imageFiles.length
+    );
+    const tocBookmarkIdsToGraduate = (bookBookmarks || [])
+      .filter(b => {
+        if (!b.isToc) return false;
+        const pageIdx = parseInt(b.cfi, 10);
+        return !Number.isNaN(pageIdx) && pageIdx >= 0 && pageIdx < imageFiles.length;
+      })
+      .map(b => b.id);
+    const hadRemovedTocPages = removedPages.length > 0;
 
     const comicInfoEntry = Object.values(zip.files)
       .find(file => !file.dir && /(?:^|\/)comicinfo\.xml$/i.test(file.name));
@@ -4876,7 +5112,22 @@ async function updateComicInfo(bookId) {
     const lerMetaAlreadyCovers = lerMetaEntry &&
       currentNonSelfCompat.every(h => existingLerCompat.includes(h));
     if (existingComicInfoXml === newComicInfoXml && lerMetaAlreadyCovers) {
-      notification.textContent = 'ComicInfo.xml is already up to date.';
+      if (tocBookmarkIdsToGraduate.length > 0 || hadRemovedTocPages) {
+        const cleanupTx = db.transaction([STORE_METADATA_NAME, STORE_BOOKMARKS_NAME], 'readwrite');
+        if (hadRemovedTocPages) {
+          delete meta.removedTocPages;
+          cleanupTx.objectStore(STORE_METADATA_NAME).put(meta);
+        }
+        const bmStore = cleanupTx.objectStore(STORE_BOOKMARKS_NAME);
+        tocBookmarkIdsToGraduate.forEach(id => bmStore.delete(id));
+        await new Promise((resolve, reject) => {
+          cleanupTx.oncomplete = resolve;
+          cleanupTx.onerror = (event) => reject(event.target.error);
+        });
+        notification.textContent = 'ComicInfo.xml is already up to date (cleared pending ToC edits).';
+      } else {
+        notification.textContent = 'ComicInfo.xml is already up to date.';
+      }
       return;
     }
 
@@ -4898,9 +5149,10 @@ async function updateComicInfo(bookId) {
       embeddedHashes
     );
 
-    const tx = db.transaction([STORE_BOOKS_NAME, STORE_METADATA_NAME], 'readwrite');
+    const tx = db.transaction([STORE_BOOKS_NAME, STORE_METADATA_NAME, STORE_BOOKMARKS_NAME], 'readwrite');
     const booksStore = tx.objectStore(STORE_BOOKS_NAME);
     const metadataStore = tx.objectStore(STORE_METADATA_NAME);
+    const bookmarksStore = tx.objectStore(STORE_BOOKMARKS_NAME);
     book.data = newArrayBuffer;
     booksStore.put(book);
 
@@ -4908,7 +5160,9 @@ async function updateComicInfo(bookId) {
     if (newCompatibleHashes.length > 0) {
       meta.compatibleHashes = newCompatibleHashes;
     }
+    delete meta.removedTocPages;
     metadataStore.put(meta);
+    tocBookmarkIdsToGraduate.forEach(id => bookmarksStore.delete(id));
 
     await new Promise((resolve, reject) => {
       tx.oncomplete = resolve;
@@ -5087,20 +5341,13 @@ img {
       epubZip.file(xhtmlPath, xhtmlContent, { compression: 'DEFLATE' });
     }
 
-    // Build ToC entries from bookmarks (user bookmarks override ComicInfo.xml bookmarks)
-    const tocMap = new Map();
-    for (const [pageIdx, label] of comicInfo.bookmarks.entries()) {
-      if (pageIdx >= 0 && pageIdx < imageFiles.length && label) {
-        tocMap.set(pageIdx, label);
-      }
-    }
-    for (const bookmark of (bookBookmarks || [])) {
-      const pageIdx = parseInt(bookmark.cfi, 10);
-      if (Number.isNaN(pageIdx) || pageIdx < 0 || pageIdx >= imageFiles.length) continue;
-      const rawText = (bookmark.text || '').trim();
-      const label = (rawText && rawText !== 'Bookmark') ? rawText : `Page ${pageIdx + 1}`;
-      tocMap.set(pageIdx, label);
-    }
+    // Build ToC entries from ComicInfo.xml (minus removedTocPages) and isToc user bookmarks
+    const tocMap = buildEffectiveCbzTocMap(
+      comicInfo.bookmarks,
+      bookBookmarks,
+      meta.removedTocPages,
+      imageFiles.length
+    );
 
     const tocListItems = [];
     if (tocMap.size > 0) {
@@ -6136,6 +6383,9 @@ async function parseComicInfo(zip, imageFiles) {
 async function openComicBook(bookRecord, metadata) {
   soloPageExceptions = [];
   comicInfoTocEntries = [];
+  cbzTocBookmarkEntries = [];
+  removedCbzTocPages = new Set();
+  isEditingCbzToc = false;
   clearProgressTocMarkers();
   clearJumpHistory();
 
@@ -6173,7 +6423,12 @@ async function openComicBook(bookRecord, metadata) {
     .filter(([idx, label]) => idx >= 0 && idx < comicBookPages.length && Boolean(label))
     .sort((a, b) => a[0] - b[0])
     .map(([pageIndex, label]) => ({ pageIndex, label }));
-  readerView.classList.toggle('has-cbz-toc', comicInfoTocEntries.length > 0);
+  removedCbzTocPages = new Set(
+    Array.isArray(metadata?.removedTocPages)
+      ? metadata.removedTocPages.filter(n => Number.isInteger(n) && n >= 0 && n < comicBookPages.length)
+      : []
+  );
+  readerView.classList.toggle('has-cbz-toc', getEffectiveCbzTocEntries().length > 0 || removedCbzTocPages.size > 0);
   updateTrcGroupVisibility();
 
   // Use saved soloPageExceptions if explicitly set; otherwise seed from ComicInfo.xml DoublePage
@@ -6223,7 +6478,7 @@ async function openComicBook(bookRecord, metadata) {
   slider.max = comicBookPages.length - 1;
   totalLabel.textContent = comicBookPages.length;
   updateProgressBookmarkMarkers();
-  updateProgressTocMarkers();
+  await refreshCbzTocState();
 
   currentComicPage = 0;
   if (metadata && metadata.lastLocation) {

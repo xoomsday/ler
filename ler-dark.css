@@ -82,10 +82,31 @@ body.dark-mode {
   color: #fff;
 }
 
-.dark-mode .edit-bookmark {
+.dark-mode .edit-bookmark,
+.dark-mode .toc-edit-toggle,
+.dark-mode .toc-restore-btn {
   background: #2b2b2b;
   border-color: #555;
   color: #ddd;
+}
+
+.dark-mode .toggle-toc-bookmark {
+  background: #2b2b2b;
+  border-color: #555;
+  color: #aaa;
+}
+
+.dark-mode .toggle-toc-bookmark.active,
+.dark-mode .cbz-toc-pending {
+  background: #1b365d;
+  border-color: #8ab4f8;
+  color: #8ab4f8;
+}
+
+.dark-mode .cbz-toc-remove {
+  background: #3c1c1c;
+  border-color: #8c3b3b;
+  color: #f28b82;
 }
 
 .dark-mode .delete-bookmark {
