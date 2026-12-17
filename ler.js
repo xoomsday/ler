@@ -11,6 +11,7 @@ const STORE_BOOKMARKS_NAME = 'bookmarks';
 const STORE_TAGS_NAME = 'tags';
 const STORE_BOOK_TAGS_NAME = 'book_tags';
 const UNTAGGED_TAG_FILTER = 'untagged';
+const LER_CBZ_METADATA_FILENAME = 'ler-metadata.json';
 
 let db;
 let currentBook;
@@ -37,7 +38,6 @@ let comicBookPages = [];
 let currentComicPage = 0;
 let pagesCurrentlyDisplayed = 1;
 let soloPageExceptions = [];
-let comicInfoSoloPages = new Set();
 let synth = window.speechSynthesis;
 let currentUtterance = null;
 let isAutoReading = false;
@@ -1800,7 +1800,6 @@ async function closeReader() {
   readerView.removeAttribute('data-direction');
   comicBookPages = [];
   currentComicPage = 0;
-  comicInfoSoloPages = new Set();
 
   displayBooks(); // Refresh the book list
   currentBookId = null;
@@ -3779,6 +3778,62 @@ async function calculateSha256Hash(data) {
   return `SHA-256:${hexHash}`;
 }
 
+function isValidContentHash(hash) {
+  return typeof hash === 'string' && /^SHA-256:[0-9a-f]{64}$/i.test(hash);
+}
+
+function mergeCompatibleHashes(primaryHash, ...hashLists) {
+  const seen = new Set();
+  const out = [];
+  for (const list of hashLists) {
+    if (!Array.isArray(list)) continue;
+    for (const h of list) {
+      if (!isValidContentHash(h) || h === primaryHash || seen.has(h)) continue;
+      seen.add(h);
+      out.push(h);
+    }
+  }
+  return out;
+}
+
+function getAllBookHashes(meta, primaryKey = null) {
+  const seen = new Set();
+  const out = [];
+  const add = (h) => {
+    if (isValidContentHash(h) && !seen.has(h)) {
+      seen.add(h);
+      out.push(h);
+    }
+  };
+  add(primaryKey);
+  if (meta) {
+    add(meta.contentHash);
+    if (Array.isArray(meta.compatibleHashes)) {
+      meta.compatibleHashes.forEach(add);
+    }
+  }
+  return out;
+}
+
+async function parseLerCbzMetadata(zip) {
+  const result = { compatibleHashes: [] };
+  const files = Object.values(zip.files);
+  const metaFile =
+    files.find(file => !file.dir && file.name.toLowerCase() === LER_CBZ_METADATA_FILENAME) ||
+    files.find(file => !file.dir && /(?:^|\/)ler-metadata\.json$/i.test(file.name));
+  if (!metaFile) return result;
+
+  try {
+    const parsed = JSON.parse(await metaFile.async('string'));
+    if (parsed && Array.isArray(parsed.compatibleHashes)) {
+      result.compatibleHashes = mergeCompatibleHashes(null, parsed.compatibleHashes);
+    }
+  } catch (error) {
+    console.warn('Ignoring malformed ler-metadata.json:', error);
+  }
+  return result;
+}
+
 function makeEpubFile(data, name = 'book.epub') {
   const safeName = name && name.toLowerCase().endsWith('.epub') ? name : 'book.epub';
   return new File([data], safeName, { type: 'application/epub+zip' });
@@ -3863,6 +3918,8 @@ async function storeComicBook(file) {
 
       const book = { name, data, type: 'cbz' };
       const contentHash = await calculateSha256Hash(book.data);
+      const lerMeta = await parseLerCbzMetadata(zip);
+      const compatibleHashes = mergeCompatibleHashes(contentHash, lerMeta.compatibleHashes);
 
       const transaction =
             db.transaction([STORE_BOOKS_NAME, STORE_METADATA_NAME, STORE_COVERS_NAME], 'readwrite');
@@ -3875,6 +3932,9 @@ async function storeComicBook(file) {
       request.onsuccess = (event) => {
         const bookId = event.target.result;
         const metadata = { bookId: bookId, state: 'unread', progress: 0, contentHash: contentHash, name: book.name, type: book.type };
+        if (compatibleHashes.length > 0) {
+          metadata.compatibleHashes = compatibleHashes;
+        }
         metadataStore.add(metadata);
         coversStore.put({ bookId: bookId, coverImage: coverImage });
       };
@@ -4193,7 +4253,11 @@ async function exportAsEpub(bookId) {
     const pageDirection = (meta.direction === 'ltr' || meta.direction === 'rtl')
       ? meta.direction
       : (comicInfo.direction || 'rtl');
-    const soloExceptions = new Set(meta.soloPageExceptions || []);
+    const soloExceptions = new Set(
+      Array.isArray(meta.soloPageExceptions)
+        ? meta.soloPageExceptions
+        : comicInfo.soloPages
+    );
 
     const escapedTitle = escapeXml(bookTitle);
     const escapedCreator = escapeXml(creator);
@@ -4211,7 +4275,8 @@ async function exportAsEpub(bookId) {
     // Assign EPUB 3 FXL spread properties matching LER's CBZ spread rules
     const side1 = pageDirection === 'ltr' ? 'left' : 'right';
     const side2 = pageDirection === 'ltr' ? 'right' : 'left';
-    const isWideOrDouble = (idx) => comicInfo.soloPages.has(idx) || isWideComicImage(pageDims[idx]);
+    const isWideOrDouble = (idx) => isWideComicImage(pageDims[idx]) ||
+      (comicInfo.soloPages.has(idx) && soloExceptions.has(idx));
     const isSolo = (idx) => idx === 0 || soloExceptions.has(idx) || isWideOrDouble(idx);
     const spreadProps = new Array(imageFiles.length);
     for (let i = 0; i < imageFiles.length; ) {
@@ -4471,6 +4536,16 @@ async function importProgress(event) {
     });
 
     const localHashMap = new Map();
+    // Register compatibleHashes first so primary contentHash always takes precedence
+    for (const meta of allMetadata) {
+      if (Array.isArray(meta.compatibleHashes)) {
+        for (const h of meta.compatibleHashes) {
+          if (isValidContentHash(h) && !localHashMap.has(h)) {
+            localHashMap.set(h, meta);
+          }
+        }
+      }
+    }
     for (const meta of allMetadata) {
       if (meta.contentHash) {
         localHashMap.set(meta.contentHash, meta);
@@ -4487,14 +4562,28 @@ async function importProgress(event) {
 
     for (const hash of importedHashes) {
       const importedMeta = importedData.books[hash];
-      const localMeta = localHashMap.get(hash);
+      const candidateHashes = getAllBookHashes(importedMeta, hash);
+      let localMeta = localHashMap.get(hash);
+      if (!localMeta) {
+        for (const candidate of candidateHashes) {
+          if (localHashMap.has(candidate)) {
+            localMeta = localHashMap.get(candidate);
+            break;
+          }
+        }
+      }
 
       if (localMeta && importedMeta) {
         const localTimestamp = localMeta.lastReadTimestamp || 0;
         const importedTimestamp = importedMeta.lastReadTimestamp || 0;
 
+        const prevCompat = Array.isArray(localMeta.compatibleHashes) ? localMeta.compatibleHashes : [];
+        const mergedCompat = mergeCompatibleHashes(localMeta.contentHash, prevCompat, candidateHashes);
+        const compatChanged = mergedCompat.length !== prevCompat.length ||
+          mergedCompat.some((h, idx) => h !== prevCompat[idx]);
+
+        let hasValidChanges = false;
         if (importedTimestamp > localTimestamp) {
-          let hasValidChanges = false;
           for (const [key, validator] of IMPORT_VALIDATION_MAP.entries()) {
             if (Object.prototype.hasOwnProperty.call(importedMeta, key)) {
               const value = importedMeta[key];
@@ -4506,9 +4595,18 @@ async function importProgress(event) {
               }
             }
           }
+        }
 
+        if (compatChanged) {
+          localMeta.compatibleHashes = mergedCompat;
+          for (const h of mergedCompat) {
+            if (!localHashMap.has(h)) localHashMap.set(h, localMeta);
+          }
+        }
+
+        if (hasValidChanges || compatChanged) {
+          updateStore.put(localMeta);
           if (hasValidChanges) {
-            updateStore.put(localMeta);
             updatedCount++;
           }
         }
@@ -5314,10 +5412,7 @@ async function parseComicInfo(zip, imageFiles) {
 }
 
 async function openComicBook(bookRecord, metadata) {
-  soloPageExceptions = ((metadata && metadata.soloPageExceptions)
-                        ? metadata.soloPageExceptions
-                        : []);
-  comicInfoSoloPages = new Set(); // Clear for new book
+  soloPageExceptions = [];
 
   elementStyle('book-management').display = 'none';
   resetViewerTransform();
@@ -5340,11 +5435,36 @@ async function openComicBook(bookRecord, metadata) {
     !file.dir && /\.(jpe?g|png|gif|webp)$/i.test(file.name)
   ).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 
-  const comicInfo = await parseComicInfo(zip, comicBookPages);
+  const [comicInfo, lerMeta] = await Promise.all([
+    parseComicInfo(zip, comicBookPages),
+    parseLerCbzMetadata(zip),
+  ]);
   if (comicInfo.title) {
     document.getElementById('book-title-display').textContent = comicInfo.title;
   }
-  comicInfoSoloPages = comicInfo.soloPages;
+
+  // Use saved soloPageExceptions if explicitly set; otherwise seed from ComicInfo.xml DoublePage
+  soloPageExceptions = Array.isArray(metadata?.soloPageExceptions)
+    ? [...metadata.soloPageExceptions]
+    : Array.from(comicInfo.soloPages);
+
+  // Sync any compatibleHashes embedded in ler-metadata.json into IndexedDB metadata
+  if (metadata && lerMeta.compatibleHashes.length > 0 && currentBookId) {
+    const prevCompat = Array.isArray(metadata.compatibleHashes) ? metadata.compatibleHashes : [];
+    const mergedCompat = mergeCompatibleHashes(metadata.contentHash, prevCompat, lerMeta.compatibleHashes);
+    if (mergedCompat.length !== prevCompat.length || mergedCompat.some((h, i) => h !== prevCompat[i])) {
+      const tx = db.transaction([STORE_METADATA_NAME], 'readwrite');
+      const store = tx.objectStore(STORE_METADATA_NAME);
+      const req = store.get(currentBookId);
+      req.onsuccess = () => {
+        const rec = req.result;
+        if (rec) {
+          rec.compatibleHashes = mergeCompatibleHashes(rec.contentHash, rec.compatibleHashes, mergedCompat);
+          store.put(rec);
+        }
+      };
+    }
+  }
 
   // Set direction based on priority: 1. Saved Metadata, 2. ComicInfo, 3. Default
   if (metadata && metadata.direction) {
@@ -5404,7 +5524,7 @@ function isWideComicImage(dims) {
 }
 
 function computeComicPageLayout(pageNumber, page1Dims, page2Dims, viewerDims, { ignoreSelfSolo = false } = {}) {
-  // 1. Level 1: Manual User Override (Highest Priority)
+  // 1. Level 1: Manual User Override (seeded from ComicInfo.xml DoublePage if unset)
   if ((!ignoreSelfSolo && soloPageExceptions.includes(pageNumber)) ||
       soloPageExceptions.includes(pageNumber + 1)) {
     return 'single';
@@ -5413,17 +5533,11 @@ function computeComicPageLayout(pageNumber, page1Dims, page2Dims, viewerDims, { 
   if (pageNumber === 0 || !page2Dims) {
     return 'single';
   }
-  // 2. Level 2: Explicit DoublePage metadata from ComicInfo.xml
-  // A page marked DoublePage="true" is already a 2-page spread, so show it
-  // solo and do not pair the preceding page with it.
-  if (comicInfoSoloPages.has(pageNumber) || comicInfoSoloPages.has(pageNumber + 1)) {
-    return 'single';
-  }
-  // 3. Level 3: Wide double-page scans are always solo (never paired with a neighbor)
+  // 2. Level 2: Wide double-page scans are always solo (never paired with a neighbor)
   if (isWideComicImage(page1Dims) || isWideComicImage(page2Dims)) {
     return 'single';
   }
-  // 4. Level 4: Automatic "Wasted Pixel" Calculation in landscape (Lowest Priority)
+  // 3. Level 3: Automatic "Wasted Pixel" Calculation in landscape (Lowest Priority)
   if (viewerDims.width > viewerDims.height) {
     const scaleSingle = Math.min(viewerDims.width / page1Dims.width,
                                  viewerDims.height / page1Dims.height);
@@ -5453,9 +5567,7 @@ function findCandidateComicSpreadStart(pageNumber, viewerDims) {
       i > 0 &&
       i + 1 < comicBookPages.length &&
       !soloPageExceptions.includes(i) &&
-      !soloPageExceptions.includes(i + 1) &&
-      !comicInfoSoloPages.has(i) &&
-      !comicInfoSoloPages.has(i + 1)
+      !soloPageExceptions.includes(i + 1)
     );
     const step = canPair ? 2 : 1;
     if (i + step > pageNumber) {
