@@ -38,6 +38,7 @@ let comicBookPages = [];
 let currentComicPage = 0;
 let pagesCurrentlyDisplayed = 1;
 let soloPageExceptions = [];
+let comicInfoTocEntries = [];
 let synth = window.speechSynthesis;
 let currentUtterance = null;
 let isAutoReading = false;
@@ -1797,9 +1798,11 @@ async function closeReader() {
 
   // Reset comic book specific things
   readerView.classList.remove('comic-mode');
+  readerView.classList.remove('has-cbz-toc');
   readerView.removeAttribute('data-direction');
   comicBookPages = [];
   currentComicPage = 0;
+  comicInfoTocEntries = [];
 
   displayBooks(); // Refresh the book list
   currentBookId = null;
@@ -2476,6 +2479,38 @@ function generateToc() {
   revokeBookmarkThumbUrls();
   const tocOverlay = document.getElementById('toc-overlay');
   tocOverlay.innerHTML = '<h3>Table of Contents</h3>';
+  if (currentBookType === 'cbz') {
+    if (comicInfoTocEntries.length === 0) {
+      const p = document.createElement('p');
+      p.textContent = 'No table of contents.';
+      tocOverlay.appendChild(p);
+      return;
+    }
+    const ul = document.createElement('ul');
+    comicInfoTocEntries.forEach(entry => {
+      const li = document.createElement('li');
+      const a = document.createElement('a');
+      a.href = '#';
+      a.className = 'cbz-toc-link';
+      const labelSpan = document.createElement('span');
+      labelSpan.className = 'cbz-toc-label';
+      labelSpan.textContent = entry.label;
+      const pageSpan = document.createElement('span');
+      pageSpan.className = 'cbz-toc-page';
+      pageSpan.textContent = `p.${entry.pageIndex + 1}`;
+      a.appendChild(labelSpan);
+      a.appendChild(pageSpan);
+      a.addEventListener('click', async (event) => {
+        event.preventDefault();
+        await displayComicPage(entry.pageIndex, true);
+        toggleOverlay('toc');
+      });
+      li.appendChild(a);
+      ul.appendChild(li);
+    });
+    tocOverlay.appendChild(ul);
+    return;
+  }
   const toc = currentBook?.toc ?? [];
   tocOverlay.appendChild(buildTocList(toc));
 }
@@ -5413,12 +5448,14 @@ async function parseComicInfo(zip, imageFiles) {
 
 async function openComicBook(bookRecord, metadata) {
   soloPageExceptions = [];
+  comicInfoTocEntries = [];
 
   elementStyle('book-management').display = 'none';
   resetViewerTransform();
   const readerView = document.getElementById('reader-view');
   readerView.style.display = 'block';
   readerView.classList.add('comic-mode'); // Add class to hide epub controls
+  readerView.classList.remove('has-cbz-toc');
   hideControls();
   updateTrcGroupVisibility();
 
@@ -5442,6 +5479,13 @@ async function openComicBook(bookRecord, metadata) {
   if (comicInfo.title) {
     document.getElementById('book-title-display').textContent = comicInfo.title;
   }
+
+  comicInfoTocEntries = Array.from(comicInfo.bookmarks.entries())
+    .filter(([idx, label]) => idx >= 0 && idx < comicBookPages.length && Boolean(label))
+    .sort((a, b) => a[0] - b[0])
+    .map(([pageIndex, label]) => ({ pageIndex, label }));
+  readerView.classList.toggle('has-cbz-toc', comicInfoTocEntries.length > 0);
+  updateTrcGroupVisibility();
 
   // Use saved soloPageExceptions if explicitly set; otherwise seed from ComicInfo.xml DoublePage
   soloPageExceptions = Array.isArray(metadata?.soloPageExceptions)
