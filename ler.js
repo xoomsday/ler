@@ -4252,6 +4252,293 @@ function escapeXml(str) {
     .replace(/'/g, '&apos;');
 }
 
+function buildUpdatedComicInfoXml(existingXmlString, {
+  defaultTitle,
+  pageCount,
+  direction,
+  doublePages,
+  bookmarks,
+  imageFiles,
+}) {
+  const parser = new DOMParser();
+  let xmlDoc = null;
+  if (existingXmlString) {
+    const parsed = parser.parseFromString(existingXmlString, 'text/xml');
+    if (parsed.getElementsByTagName('parsererror').length === 0 && parsed.documentElement) {
+      xmlDoc = parsed;
+    }
+  }
+  if (!xmlDoc) {
+    xmlDoc = parser.parseFromString(
+      '<?xml version="1.0" encoding="utf-8"?><ComicInfo/>',
+      'text/xml'
+    );
+  }
+  const root = xmlDoc.documentElement;
+  const ns = root.namespaceURI;
+  const createEl = (name) => (ns ? xmlDoc.createElementNS(ns, name) : xmlDoc.createElement(name));
+
+  const findDirectChild = (tagLower) =>
+    Array.from(root.children).find(el => el.tagName.toLowerCase() === tagLower) || null;
+
+  const setOrCreateTag = (tagName, value) => {
+    let el = findDirectChild(tagName.toLowerCase());
+    if (!el) {
+      el = createEl(tagName);
+      root.appendChild(el);
+    }
+    el.textContent = value;
+  };
+
+  const existingTitleEl = findDirectChild('title');
+  if (!existingTitleEl || !existingTitleEl.textContent?.trim()) {
+    setOrCreateTag('Title', defaultTitle);
+  }
+  setOrCreateTag('PageCount', String(pageCount));
+  setOrCreateTag('Manga', direction === 'ltr' ? 'No' : 'YesAndRightToLeft');
+
+  // Remove non-standard ReadingDirection so <Manga> is unambiguous
+  const staleReadingDir = findDirectChild('readingdirection');
+  if (staleReadingDir) {
+    root.removeChild(staleReadingDir);
+  }
+
+  // Collect existing <Page> elements keyed by 0-based index to preserve other attributes
+  const existingPageEls = new Map();
+  const oldPagesEl = findDirectChild('pages');
+  if (oldPagesEl) {
+    const nameToIndex = new Map();
+    const baseNameToIndex = new Map();
+    imageFiles.forEach((file, index) => {
+      nameToIndex.set(file.name, index);
+      const base = file.name.split('/').pop();
+      if (!baseNameToIndex.has(base)) baseNameToIndex.set(base, index);
+    });
+    for (const pageEl of Array.from(oldPagesEl.children)) {
+      if (pageEl.tagName.toLowerCase() !== 'page') continue;
+      const imageAttr = pageEl.getAttribute('Image')?.trim();
+      if (!imageAttr) continue;
+      let idx = -1;
+      if (/^\d+$/.test(imageAttr)) {
+        const parsed = parseInt(imageAttr, 10);
+        if (parsed >= 0 && parsed < pageCount) idx = parsed;
+      } else if (nameToIndex.has(imageAttr)) {
+        idx = nameToIndex.get(imageAttr);
+      } else if (baseNameToIndex.has(imageAttr)) {
+        idx = baseNameToIndex.get(imageAttr);
+      }
+      if (idx >= 0 && !existingPageEls.has(idx)) {
+        existingPageEls.set(idx, pageEl);
+      }
+    }
+    root.removeChild(oldPagesEl);
+  }
+
+  const pageNodes = [];
+  for (let i = 0; i < pageCount; i++) {
+    const existing = existingPageEls.get(i);
+    const pageEl = existing ? existing.cloneNode(false) : createEl('Page');
+    pageEl.setAttribute('Image', String(i));
+
+    if (doublePages.has(i)) {
+      pageEl.setAttribute('DoublePage', 'true');
+    } else {
+      pageEl.removeAttribute('DoublePage');
+    }
+
+    if (bookmarks.has(i)) {
+      pageEl.setAttribute('Bookmark', bookmarks.get(i));
+    }
+
+    // Keep <Page> only if it carries metadata beyond the Image index
+    const hasExtraAttr = Array.from(pageEl.attributes)
+      .some(attr => attr.name !== 'Image');
+    if (hasExtraAttr) {
+      pageNodes.push(pageEl);
+    }
+  }
+
+  if (pageNodes.length > 0) {
+    const pagesEl = createEl('Pages');
+    pagesEl.appendChild(xmlDoc.createTextNode('\n'));
+    for (const pageEl of pageNodes) {
+      pagesEl.appendChild(xmlDoc.createTextNode('    '));
+      pagesEl.appendChild(pageEl);
+      pagesEl.appendChild(xmlDoc.createTextNode('\n'));
+    }
+    pagesEl.appendChild(xmlDoc.createTextNode('  '));
+    root.appendChild(pagesEl);
+  }
+
+  // Format direct children of <ComicInfo> cleanly with consistent indentation
+  const directChildren = Array.from(root.children);
+  while (root.firstChild) {
+    root.removeChild(root.firstChild);
+  }
+  root.appendChild(xmlDoc.createTextNode('\n'));
+  for (const child of directChildren) {
+    root.appendChild(xmlDoc.createTextNode('  '));
+    root.appendChild(child);
+    root.appendChild(xmlDoc.createTextNode('\n'));
+  }
+
+  const serialized = new XMLSerializer().serializeToString(xmlDoc);
+  return serialized.startsWith('<?xml')
+    ? serialized
+    : `<?xml version="1.0" encoding="utf-8"?>\n${serialized}`;
+}
+
+async function updateComicInfo(bookId) {
+  const notification = document.createElement('div');
+  notification.id = 'toast-notification';
+  notification.textContent = 'Updating ComicInfo.xml...';
+  document.body.appendChild(notification);
+
+  try {
+    const [book, metadata, bookBookmarks] = await Promise.all([
+      getFromDB(STORE_BOOKS_NAME, bookId),
+      getFromDB(STORE_METADATA_NAME, bookId),
+      getBookmarksForBook(bookId),
+    ]);
+    if (!book || !book.data) {
+      throw new Error('Book data not found.');
+    }
+
+    const meta = metadata || { bookId, name: book.name, type: book.type || 'cbz', state: 'unread', progress: 0 };
+    const oldHash = meta.contentHash || await calculateSha256Hash(book.data);
+
+    const zip = await JSZip.loadAsync(book.data);
+    const imageFiles = Object.values(zip.files).filter(file =>
+      !file.dir && /\.(jpe?g|png|gif|webp)$/i.test(file.name)
+    ).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+
+    if (imageFiles.length === 0) {
+      throw new Error('No images found in the CBZ file.');
+    }
+
+    const [comicInfo, lerMeta] = await Promise.all([
+      parseComicInfo(zip, imageFiles),
+      parseLerCbzMetadata(zip),
+    ]);
+
+    const effectiveDirection = (meta.direction === 'ltr' || meta.direction === 'rtl')
+      ? meta.direction
+      : (comicInfo.direction || 'rtl');
+
+    const effectiveSoloPages = new Set(
+      Array.isArray(meta.soloPageExceptions)
+        ? meta.soloPageExceptions
+        : comicInfo.soloPages
+    );
+
+    const doublePages = new Set();
+    for (let i = 0; i < imageFiles.length; i++) {
+      const dims = await getImageDimensions(imageFiles[i]);
+      if (isWideComicImage(dims) || effectiveSoloPages.has(i)) {
+        doublePages.add(i);
+      }
+    }
+
+    // Merge ComicInfo.xml bookmarks with user bookmarks (user bookmarks win on same page)
+    const mergedBookmarks = new Map();
+    for (const [pageIdx, label] of comicInfo.bookmarks.entries()) {
+      if (pageIdx >= 0 && pageIdx < imageFiles.length && label) {
+        mergedBookmarks.set(pageIdx, label);
+      }
+    }
+    for (const bookmark of (bookBookmarks || [])) {
+      const pageIdx = parseInt(bookmark.cfi, 10);
+      if (Number.isNaN(pageIdx) || pageIdx < 0 || pageIdx >= imageFiles.length) continue;
+      const rawText = (bookmark.text || '').trim();
+      const label = (rawText && rawText !== 'Bookmark') ? rawText : `Page ${pageIdx + 1}`;
+      mergedBookmarks.set(pageIdx, label);
+    }
+
+    const comicInfoEntry = Object.values(zip.files)
+      .find(file => !file.dir && /(?:^|\/)comicinfo\.xml$/i.test(file.name));
+    const comicInfoPath = comicInfoEntry ? comicInfoEntry.name : 'ComicInfo.xml';
+    const existingComicInfoXml = comicInfoEntry ? await comicInfoEntry.async('string') : null;
+
+    const newComicInfoXml = buildUpdatedComicInfoXml(existingComicInfoXml, {
+      defaultTitle: book.name.replace(/\.cbz$/i, ''),
+      pageCount: imageFiles.length,
+      direction: effectiveDirection,
+      doublePages,
+      bookmarks: mergedBookmarks,
+      imageFiles,
+    });
+
+    const embeddedHashes = mergeCompatibleHashes(
+      null,
+      meta.compatibleHashes,
+      lerMeta.compatibleHashes,
+      [oldHash]
+    );
+    const lerMetaEntry = Object.values(zip.files)
+      .find(file => !file.dir && file.name.toLowerCase() === LER_CBZ_METADATA_FILENAME) ||
+      Object.values(zip.files)
+        .find(file => !file.dir && /(?:^|\/)ler-metadata\.json$/i.test(file.name));
+    const lerMetaPath = lerMetaEntry ? lerMetaEntry.name : LER_CBZ_METADATA_FILENAME;
+    const existingLerMetaStr = lerMetaEntry ? await lerMetaEntry.async('string') : null;
+
+    // Skip rewriting if ComicInfo.xml is unchanged and ler-metadata.json already carries all non-current hashes
+    const currentNonSelfCompat = mergeCompatibleHashes(oldHash, meta.compatibleHashes);
+    const existingLerCompat = lerMeta.compatibleHashes;
+    const lerMetaAlreadyCovers = lerMetaEntry &&
+      currentNonSelfCompat.every(h => existingLerCompat.includes(h));
+    if (existingComicInfoXml === newComicInfoXml && lerMetaAlreadyCovers) {
+      notification.textContent = 'ComicInfo.xml is already up to date.';
+      return;
+    }
+
+    const newLerMetaStr = JSON.stringify({
+      version: 1,
+      compatibleHashes: embeddedHashes,
+    }, null, 2) + '\n';
+
+    zip.file(comicInfoPath, newComicInfoXml, { compression: 'DEFLATE' });
+    if (existingLerMetaStr !== newLerMetaStr) {
+      zip.file(lerMetaPath, newLerMetaStr, { compression: 'DEFLATE' });
+    }
+
+    const newArrayBuffer = await zip.generateAsync({ type: 'arraybuffer' });
+    const newHash = await calculateSha256Hash(newArrayBuffer);
+    const newCompatibleHashes = mergeCompatibleHashes(
+      newHash,
+      meta.compatibleHashes,
+      embeddedHashes
+    );
+
+    const tx = db.transaction([STORE_BOOKS_NAME, STORE_METADATA_NAME], 'readwrite');
+    const booksStore = tx.objectStore(STORE_BOOKS_NAME);
+    const metadataStore = tx.objectStore(STORE_METADATA_NAME);
+    book.data = newArrayBuffer;
+    booksStore.put(book);
+
+    meta.contentHash = newHash;
+    if (newCompatibleHashes.length > 0) {
+      meta.compatibleHashes = newCompatibleHashes;
+    }
+    metadataStore.put(meta);
+
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = (event) => reject(event.target.error);
+    });
+
+    notification.textContent = 'ComicInfo.xml updated.';
+  } catch (error) {
+    console.error('Error updating ComicInfo.xml:', error);
+    alert(`An error occurred while updating ComicInfo.xml: ${error.message}`);
+  } finally {
+    setTimeout(() => {
+      if (document.body.contains(notification)) {
+        document.body.removeChild(notification);
+      }
+    }, 3000);
+  }
+}
+
 async function exportAsEpub(bookId) {
   const notification = document.createElement('div');
   notification.id = 'toast-notification';
@@ -5116,6 +5403,17 @@ function displayBooks(append = false) {
         menuContent.appendChild(downloadLink);
 
         if (bookType === 'cbz') {
+          const updateComicInfoLink = document.createElement('a');
+          updateComicInfoLink.href = '#';
+          updateComicInfoLink.textContent = 'Update ComicInfo';
+          updateComicInfoLink.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            updateComicInfo(bookId);
+            menuContent.classList.remove('show-menu');
+          });
+          menuContent.appendChild(updateComicInfoLink);
+
           const exportLink = document.createElement('a');
           exportLink.href = '#';
           exportLink.textContent = 'Export as EPub';
