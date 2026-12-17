@@ -73,6 +73,7 @@ let currentDisplayBooksTaskId = 0;
 let titleSearchDebounceTimer = null;
 let isComposingTitleSearch = false;
 const MAX_JUMP_HISTORY = 20;
+const MIN_PX_PER_TOC_MARKER = 16;
 let jumpBackStack = [];
 let jumpForwardStack = [];
 let sliderJumpRecorded = false;
@@ -1142,6 +1143,7 @@ window.addEventListener('load', async () => {
   window.addEventListener('resize', () => {
     updateTocOverlayPosition();
     if (elementStyle('reader-view').display !== 'block') return;
+    updateProgressTocMarkers();
     if (currentBookType === 'cbz') {
       displayComicPage(currentComicPage, true);
     } else if (currentBookType === 'epub' && currentView) {
@@ -1818,6 +1820,7 @@ async function closeReader() {
   document.getElementById('viewer').innerHTML = '';
   clearPageBookmarkIndicators();
   clearProgressBookmarkMarkers();
+  clearProgressTocMarkers();
   clearJumpHistory();
   // Restore scrolling for the main view
   document.body.style.overflow = '';
@@ -2171,6 +2174,7 @@ function applyEffectiveEpubDirection(doc = null) {
   document.getElementById('reader-view').dataset.direction = nextDir;
   if (changed) {
     updateProgressBookmarkMarkers();
+    updateProgressTocMarkers();
     updateProgressJumpMarkers();
   }
 }
@@ -2513,6 +2517,129 @@ function getCurrentJumpLocation() {
 function sameJumpLocation(a, b) {
   if (!a || !b || a.type !== b.type) return false;
   return a.type === 'cbz' ? a.page === b.page : a.cfi === b.cfi;
+}
+
+function getEffectiveCbzTocEntries() {
+  return comicInfoTocEntries;
+}
+
+function clearProgressTocMarkers() {
+  const container = document.getElementById('progress-toc-markers');
+  if (container) {
+    container.innerHTML = '';
+  }
+}
+
+function collectEpubTocMarkers(items, maxDepth) {
+  if (!Array.isArray(items) || !currentBook || !currentView) return [];
+  const sections = currentBook.sections || [];
+  if (sections.length === 0) return [];
+  const isFxl = Boolean(currentView.isFixedLayout);
+  const sectionFractions = isFxl ? [] : currentView.getSectionFractions();
+  const seenSections = new Set();
+  const out = [];
+
+  const walk = (list, depth) => {
+    for (const item of list) {
+      if (item && item.href) {
+        let resolved = null;
+        try {
+          resolved = currentBook.resolveHref(item.href);
+        } catch (e) {
+          resolved = null;
+        }
+        if (resolved && resolved.index >= 0 && resolved.index < sections.length && !seenSections.has(resolved.index)) {
+          seenSections.add(resolved.index);
+          const rawRatio = isFxl
+            ? (sections.length > 1 ? resolved.index / (sections.length - 1) : 0)
+            : (sectionFractions[resolved.index] ?? 0);
+          const ratio = Number.isFinite(rawRatio) ? Math.max(0, Math.min(1, rawRatio)) : 0;
+          const label = (item.label || '').trim() || 'Chapter';
+          out.push({ label, href: item.href, ratio });
+        }
+      }
+      if (depth < maxDepth && Array.isArray(item?.subitems) && item.subitems.length > 0) {
+        walk(item.subitems, depth + 1);
+      }
+    }
+  };
+
+  walk(items, 0);
+  return out;
+}
+
+function getMaxProgressTocMarkers(container) {
+  const width = container?.clientWidth || Math.max(0, window.innerWidth - 32);
+  return Math.floor(width / MIN_PX_PER_TOC_MARKER);
+}
+
+function updateProgressTocMarkers() {
+  const container = document.getElementById('progress-toc-markers');
+  if (!container) return;
+  container.innerHTML = '';
+
+  const readerView = document.getElementById('reader-view');
+  if (!readerView || !currentBookId || readerView.style.display === 'none') {
+    return;
+  }
+
+  const maxMarkers = getMaxProgressTocMarkers(container);
+  if (maxMarkers <= 0) return;
+
+  const isCbz = currentBookType === 'cbz';
+  let items = [];
+  if (isCbz) {
+    const entries = getEffectiveCbzTocEntries();
+    if (entries.length === 0 || entries.length > maxMarkers || comicBookPages.length === 0) {
+      return;
+    }
+    const max = comicBookPages.length - 1;
+    items = entries.map(entry => ({
+      label: `${entry.label} (p.${entry.pageIndex + 1})`,
+      pageIndex: entry.pageIndex,
+      ratio: max > 0 ? entry.pageIndex / max : 0,
+    }));
+  } else {
+    const toc = currentBook?.toc ?? [];
+    if (toc.length === 0 || !currentView) return;
+    items = collectEpubTocMarkers(toc, Infinity);
+    if (items.length > maxMarkers) {
+      items = collectEpubTocMarkers(toc, 0);
+    }
+    if (items.length === 0 || items.length > maxMarkers) {
+      return;
+    }
+    items.sort((a, b) => a.ratio - b.ratio);
+  }
+
+  const isRtl = readerView.dataset.direction === 'rtl';
+  const fragment = document.createDocumentFragment();
+  for (const item of items) {
+    const clamped = Math.max(0, Math.min(1, item.ratio));
+    const marker = document.createElement('button');
+    marker.type = 'button';
+    marker.className = 'progress-toc-marker';
+    marker.title = item.label;
+    marker.setAttribute('aria-label', `Jump to: ${item.label}`);
+    if (isRtl) {
+      marker.style.right = `${clamped * 100}%`;
+    } else {
+      marker.style.left = `${clamped * 100}%`;
+    }
+    marker.addEventListener('click', async (event) => {
+      event.stopPropagation();
+      resetControlsTimerIfActive();
+      await performJump(async () => {
+        if (isCbz) {
+          await displayComicPage(item.pageIndex, true);
+        } else {
+          await currentView?.goTo(item.href);
+        }
+      });
+    });
+    fragment.appendChild(marker);
+  }
+  container.appendChild(fragment);
 }
 
 function updateProgressJumpMarkers() {
@@ -6009,6 +6136,7 @@ async function parseComicInfo(zip, imageFiles) {
 async function openComicBook(bookRecord, metadata) {
   soloPageExceptions = [];
   comicInfoTocEntries = [];
+  clearProgressTocMarkers();
   clearJumpHistory();
 
   elementStyle('book-management').display = 'none';
@@ -6095,6 +6223,7 @@ async function openComicBook(bookRecord, metadata) {
   slider.max = comicBookPages.length - 1;
   totalLabel.textContent = comicBookPages.length;
   updateProgressBookmarkMarkers();
+  updateProgressTocMarkers();
 
   currentComicPage = 0;
   if (metadata && metadata.lastLocation) {
@@ -6382,6 +6511,7 @@ function getFromDB(storeName, key) {
 async function openRendition(bookData, metadata) {
   const openId = ++currentEpubOpenId;
   destroyCurrentEpubView();
+  clearProgressTocMarkers();
   clearJumpHistory();
 
   // Reset settings to default before applying book-specific ones
@@ -6544,6 +6674,7 @@ async function openRendition(bookData, metadata) {
   await applyFont();
   updateTrcGroupVisibility();
   updateProgressBookmarkMarkers();
+  updateProgressTocMarkers();
 
   const resolved = cfi ? view.resolveNavigation(cfi) : null;
   const initialLocation = (resolved && resolved.index >= 0) ? cfi : null;

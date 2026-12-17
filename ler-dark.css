@@ -24,7 +24,8 @@ body.dark-mode {
 }
 
 .dark-mode #reader-controls .progress-bookmark-marker,
-.dark-mode #reader-controls .progress-jump-marker {
+.dark-mode #reader-controls .progress-jump-marker,
+.dark-mode #reader-controls .progress-toc-marker {
   background-color: transparent;
   border: none;
 }

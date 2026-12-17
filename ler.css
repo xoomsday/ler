@@ -550,15 +550,62 @@ h1 {
   margin: 0;
 }
 
-#progress-jump-markers {
+#progress-top-markers {
   position: relative;
-  height: 10px;
+  height: 0;
   margin: 0 8px; /* Align markers with range thumb center travel */
   pointer-events: none;
 }
 
-#progress-jump-markers:empty {
-  height: 0;
+#progress-top-markers:has(button) {
+  height: 10px;
+}
+
+#progress-toc-markers,
+#progress-jump-markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+#progress-jump-markers {
+  z-index: 2;
+}
+
+#reader-controls .progress-toc-marker {
+  position: absolute;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: 8px;
+  height: 10px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+#reader-view[data-direction="rtl"] .progress-toc-marker {
+  transform: translateX(50%);
+}
+
+.progress-toc-marker::before {
+  content: '';
+  width: 2px;
+  height: 5px;
+  border-radius: 1px;
+  background-color: rgba(60, 64, 67, 0.55);
+  transition: height 0.15s ease, background-color 0.15s ease;
+}
+
+.progress-toc-marker:hover::before,
+.progress-toc-marker:focus-visible::before {
+  height: 8px;
+  background-color: rgba(32, 33, 36, 0.9);
 }
 
 #reader-controls .progress-jump-marker {
