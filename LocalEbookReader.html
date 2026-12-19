@@ -81,7 +81,7 @@
       <div style="display: inline; position: absolute;
                   font-size: 8pt;
                   right: 2px; top: 0; opacity: 0.3"
-           id="dateStamp">20261217.0644</div>
+           id="dateStamp">20261219.0948</div>
       </div>
     <div id="book-grid">
       <div id="infinite-scroll-trigger"></div>
@@ -198,7 +198,25 @@
             <button id="direction-toggle">LTR</button>
           </div>
           <div class="control-pill" id="spread-toggle-pill">
-            <button id="spread-toggle">Split</button>
+            <button id="spread-toggle" type="button" data-mode="paired" title="Spread: Paired" aria-label="Spread: Paired">
+              <svg class="icon-spread-paired" viewBox="0 0 22 16" aria-hidden="true">
+                <rect x="1" y="1" width="20" height="14" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-opacity="0.45"/>
+                <rect x="2.75" y="2.75" width="7.25" height="10.5" rx="0.75" fill="currentColor"/>
+                <rect x="12" y="2.75" width="7.25" height="10.5" rx="0.75" fill="currentColor"/>
+              </svg>
+              <svg class="icon-spread-center" viewBox="0 0 22 16" aria-hidden="true">
+                <rect x="1" y="1" width="20" height="14" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-opacity="0.45"/>
+                <rect x="7.375" y="2.75" width="7.25" height="10.5" rx="0.75" fill="currentColor"/>
+              </svg>
+              <svg class="icon-spread-left" viewBox="0 0 22 16" aria-hidden="true">
+                <rect x="1" y="1" width="20" height="14" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-opacity="0.45"/>
+                <rect x="2.75" y="2.75" width="7.25" height="10.5" rx="0.75" fill="currentColor"/>
+              </svg>
+              <svg class="icon-spread-right" viewBox="0 0 22 16" aria-hidden="true">
+                <rect x="1" y="1" width="20" height="14" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-opacity="0.45"/>
+                <rect x="12" y="2.75" width="7.25" height="10.5" rx="0.75" fill="currentColor"/>
+              </svg>
+            </button>
           </div>
         </div>
       </div>

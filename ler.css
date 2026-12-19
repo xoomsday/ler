@@ -797,6 +797,25 @@ h1 {
   display: block;
 }
 
+#spread-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#spread-toggle svg {
+  width: 1.45em;
+  height: 1.05em;
+  display: none;
+}
+
+#spread-toggle[data-mode="paired"] .icon-spread-paired,
+#spread-toggle[data-mode="center"] .icon-spread-center,
+#spread-toggle[data-mode="left"] .icon-spread-left,
+#spread-toggle[data-mode="right"] .icon-spread-right {
+  display: block;
+}
+
 #epub-layout-toggle.active {
   background-color: #e6f2ff;
   color: #0b5394;
@@ -854,6 +873,11 @@ h1 {
   display: flex;
   justify-content: center; /* Center horizontally */
   align-items: center;   /* Center vertically */
+}
+
+.cbz-blank-spacer {
+  flex-shrink: 0;
+  pointer-events: none;
 }
 
 #toc-overlay {

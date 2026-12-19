@@ -38,6 +38,8 @@ let comicBookPages = [];
 let currentComicPage = 0;
 let pagesCurrentlyDisplayed = 1;
 let soloPageExceptions = [];
+let soloPageAlignments = {};
+let currentComicSpreadCanPair = false;
 let comicInfoTocEntries = [];
 let cbzTocBookmarkEntries = [];
 let removedCbzTocPages = new Set();
@@ -1838,6 +1840,9 @@ async function closeReader() {
   readerView.removeAttribute('data-direction');
   comicBookPages = [];
   currentComicPage = 0;
+  soloPageExceptions = [];
+  soloPageAlignments = {};
+  currentComicSpreadCanPair = false;
   comicInfoTocEntries = [];
   cbzTocBookmarkEntries = [];
   removedCbzTocPages = new Set();
@@ -2330,6 +2335,7 @@ async function toggleDirection() {
   } else {
     currentBookDirection = 'ltr';
   }
+  document.getElementById('reader-view').dataset.direction = currentBookDirection;
   updateDirectionButton();
 
   // Save the new direction to metadata
@@ -2345,6 +2351,60 @@ async function toggleDirection() {
     transaction.oncomplete = resolve;
     transaction.onerror = reject;
   });
+
+  updateProgressBookmarkMarkers();
+  updateProgressTocMarkers();
+  updateProgressJumpMarkers();
+  await displayComicPage(currentComicPage);
+}
+
+function normalizeSoloPageAlignments(raw, maxPage = Infinity) {
+  const result = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result;
+  for (const [key, val] of Object.entries(raw)) {
+    if (!/^\d+$/.test(key)) continue;
+    const idx = parseInt(key, 10);
+    if (idx < 0 || idx >= maxPage) continue;
+    if (val === 'earlier' || val === 'latter') {
+      result[idx] = val;
+    }
+  }
+  return result;
+}
+
+function getSoloVisualSide(alignment, direction) {
+  if (alignment === 'earlier') return direction === 'rtl' ? 'right' : 'left';
+  if (alignment === 'latter') return direction === 'rtl' ? 'left' : 'right';
+  return 'center';
+}
+
+function updateSpreadToggleButton(mode, canPair) {
+  const btn = document.getElementById('spread-toggle');
+  if (!btn || !mode) return;
+  btn.dataset.mode = mode;
+
+  const sideLabel = (side) => (side === 'left' ? 'left' : side === 'right' ? 'right' : 'center');
+  const latterSide = getSoloVisualSide('latter', currentBookDirection);
+  const earlierSide = getSoloVisualSide('earlier', currentBookDirection);
+
+  let currentDesc;
+  let nextDesc;
+  if (mode === 'paired') {
+    currentDesc = 'Paired';
+    nextDesc = 'solo centered';
+  } else if (mode === 'center') {
+    currentDesc = 'Solo (center)';
+    nextDesc = `solo ${sideLabel(latterSide)}`;
+  } else if (mode === latterSide) {
+    currentDesc = `Solo (${sideLabel(mode)})`;
+    nextDesc = `solo ${sideLabel(earlierSide)}`;
+  } else {
+    currentDesc = `Solo (${sideLabel(mode)})`;
+    nextDesc = canPair ? 'rejoin spread' : 'solo centered';
+  }
+  const label = `Spread: ${currentDesc} — click or press 's' for ${nextDesc}`;
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
 }
 
 async function toggleSpread() {
@@ -2353,13 +2413,26 @@ async function toggleSpread() {
   if (!readerView || !readerView.classList.contains('show-spread-toggle')) return;
 
   const targetPage = currentComicPage;
-
   const exceptionIndex = soloPageExceptions.indexOf(targetPage);
-  if (exceptionIndex > -1) {
-    soloPageExceptions.splice(exceptionIndex, 1); // Rejoin
+
+  if (pagesCurrentlyDisplayed >= 2) {
+    // Paired -> Solo (center)
+    if (exceptionIndex === -1) {
+      soloPageExceptions.push(targetPage);
+    }
+    delete soloPageAlignments[targetPage];
   } else {
-    if (pagesCurrentlyDisplayed < 2) return;
-    soloPageExceptions.push(targetPage); // Split
+    const curAlign = soloPageAlignments[targetPage] || 'center';
+    if (curAlign === 'center') {
+      soloPageAlignments[targetPage] = 'latter';
+    } else if (curAlign === 'latter') {
+      soloPageAlignments[targetPage] = 'earlier';
+    } else {
+      delete soloPageAlignments[targetPage];
+      if (currentComicSpreadCanPair && exceptionIndex > -1) {
+        soloPageExceptions.splice(exceptionIndex, 1); // Rejoin
+      }
+    }
   }
 
   // Save metadata
@@ -2369,6 +2442,7 @@ async function toggleSpread() {
   request.onsuccess = () => {
     const data = request.result || { bookId: currentBookId };
     data.soloPageExceptions = soloPageExceptions;
+    data.soloPageAlignments = { ...soloPageAlignments };
     store.put(data);
   };
 
@@ -3615,7 +3689,7 @@ function getCbzVisiblePageSlots() {
 
   if (slots.length === 0) return [];
   if (slots.length === 1) {
-    slots[0].side = 'right';
+    slots[0].side = imgs[0].dataset.soloSide === 'left' ? 'left' : 'right';
     return slots;
   }
   slots.sort((a, b) => a.leftPos - b.leftPos);
@@ -4318,7 +4392,7 @@ function generateHelpContent(bookType) {
       { key: '←', description: 'Previous page' },
       { key: '→', description: 'Next page' },
       { key: 'd', description: 'Toggle reading direction (LTR/RTL)' },
-      { key: 's', description: 'Toggle split/rejoin for current page' },
+      { key: 's', description: 'Cycle spread layout (paired / solo center / left / right)' },
       { key: 'm', description: 'Toggle Bookmarks' },
       { key: 'b', description: 'Add bookmark' },
       { key: 'B', description: 'Remove bookmark' },
@@ -4472,7 +4546,7 @@ function getAllBookHashes(meta, primaryKey = null) {
 }
 
 async function parseLerCbzMetadata(zip) {
-  const result = { compatibleHashes: [] };
+  const result = { compatibleHashes: [], soloPageAlignments: {} };
   const files = Object.values(zip.files);
   const metaFile =
     files.find(file => !file.dir && file.name.toLowerCase() === LER_CBZ_METADATA_FILENAME) ||
@@ -4483,6 +4557,9 @@ async function parseLerCbzMetadata(zip) {
     const parsed = JSON.parse(await metaFile.async('string'));
     if (parsed && Array.isArray(parsed.compatibleHashes)) {
       result.compatibleHashes = mergeCompatibleHashes(null, parsed.compatibleHashes);
+    }
+    if (parsed && parsed.soloPageAlignments && typeof parsed.soloPageAlignments === 'object') {
+      result.soloPageAlignments = normalizeSoloPageAlignments(parsed.soloPageAlignments);
     }
   } catch (error) {
     console.warn('Ignoring malformed ler-metadata.json:', error);
@@ -5054,11 +5131,24 @@ async function updateComicInfo(bookId) {
         : comicInfo.soloPages
     );
 
+    const widePages = new Set();
     const doublePages = new Set();
     for (let i = 0; i < imageFiles.length; i++) {
       const dims = await getImageDimensions(imageFiles[i]);
-      if (isWideComicImage(dims) || effectiveSoloPages.has(i)) {
+      const isWide = isWideComicImage(dims);
+      if (isWide) widePages.add(i);
+      if (isWide || effectiveSoloPages.has(i)) {
         doublePages.add(i);
+      }
+    }
+
+    const rawAlignments = (meta.soloPageAlignments && typeof meta.soloPageAlignments === 'object')
+      ? meta.soloPageAlignments
+      : lerMeta.soloPageAlignments;
+    const effectiveSoloAlignments = normalizeSoloPageAlignments(rawAlignments, imageFiles.length);
+    for (const key of Object.keys(effectiveSoloAlignments)) {
+      if (widePages.has(parseInt(key, 10))) {
+        delete effectiveSoloAlignments[key];
       }
     }
 
@@ -5106,11 +5196,17 @@ async function updateComicInfo(bookId) {
     const lerMetaPath = lerMetaEntry ? lerMetaEntry.name : LER_CBZ_METADATA_FILENAME;
     const existingLerMetaStr = lerMetaEntry ? await lerMetaEntry.async('string') : null;
 
-    // Skip rewriting if ComicInfo.xml is unchanged and ler-metadata.json already carries all non-current hashes
+    // Skip rewriting if ComicInfo.xml is unchanged and ler-metadata.json already matches
     const currentNonSelfCompat = mergeCompatibleHashes(oldHash, meta.compatibleHashes);
     const existingLerCompat = lerMeta.compatibleHashes;
+    const existingLerAlign = normalizeSoloPageAlignments(lerMeta.soloPageAlignments, imageFiles.length);
+    const alignKeysA = Object.keys(effectiveSoloAlignments);
+    const alignKeysB = Object.keys(existingLerAlign);
+    const alignmentsMatch = alignKeysA.length === alignKeysB.length &&
+      alignKeysA.every(k => effectiveSoloAlignments[k] === existingLerAlign[k]);
     const lerMetaAlreadyCovers = lerMetaEntry &&
-      currentNonSelfCompat.every(h => existingLerCompat.includes(h));
+      currentNonSelfCompat.every(h => existingLerCompat.includes(h)) &&
+      alignmentsMatch;
     if (existingComicInfoXml === newComicInfoXml && lerMetaAlreadyCovers) {
       if (tocBookmarkIdsToGraduate.length > 0 || hadRemovedTocPages) {
         const cleanupTx = db.transaction([STORE_METADATA_NAME, STORE_BOOKMARKS_NAME], 'readwrite');
@@ -5131,10 +5227,14 @@ async function updateComicInfo(bookId) {
       return;
     }
 
-    const newLerMetaStr = JSON.stringify({
+    const lerMetaPayload = {
       version: 1,
       compatibleHashes: embeddedHashes,
-    }, null, 2) + '\n';
+    };
+    if (Object.keys(effectiveSoloAlignments).length > 0) {
+      lerMetaPayload.soloPageAlignments = effectiveSoloAlignments;
+    }
+    const newLerMetaStr = JSON.stringify(lerMetaPayload, null, 2) + '\n';
 
     zip.file(comicInfoPath, newComicInfoXml, { compression: 'DEFLATE' });
     if (existingLerMetaStr !== newLerMetaStr) {
@@ -5211,7 +5311,10 @@ async function exportAsEpub(bookId) {
       throw new Error("No images found in the CBZ file.");
     }
 
-    const comicInfo = await parseComicInfo(zip, imageFiles);
+    const [comicInfo, lerMeta] = await Promise.all([
+      parseComicInfo(zip, imageFiles),
+      parseLerCbzMetadata(zip),
+    ]);
     const bookTitle = comicInfo.title || fileBaseName;
     const creator = comicInfo.writer || 'LER Export';
     const language = comicInfo.language || 'en';
@@ -5223,6 +5326,10 @@ async function exportAsEpub(bookId) {
         ? meta.soloPageExceptions
         : comicInfo.soloPages
     );
+    const rawAlignments = (meta.soloPageAlignments && typeof meta.soloPageAlignments === 'object')
+      ? meta.soloPageAlignments
+      : lerMeta.soloPageAlignments;
+    const soloAlignments = normalizeSoloPageAlignments(rawAlignments, imageFiles.length);
 
     const escapedTitle = escapeXml(bookTitle);
     const escapedCreator = escapeXml(creator);
@@ -5244,12 +5351,18 @@ async function exportAsEpub(bookId) {
       (comicInfo.soloPages.has(idx) && soloExceptions.has(idx));
     const isSolo = (idx) => idx === 0 || soloExceptions.has(idx) || isWideOrDouble(idx);
     const spreadProps = new Array(imageFiles.length);
+    const getSoloSpreadProp = (idx) => {
+      const align = soloAlignments[idx];
+      if (align === 'earlier') return side1;
+      if (align === 'latter') return side2;
+      return 'center';
+    };
     for (let i = 0; i < imageFiles.length; ) {
       if (isWideOrDouble(i)) {
         spreadProps[i] = 'center';
         i += 1;
       } else if (isSolo(i) || i + 1 >= imageFiles.length || isSolo(i + 1)) {
-        spreadProps[i] = side2;
+        spreadProps[i] = getSoloSpreadProp(i);
         i += 1;
       } else {
         spreadProps[i] = side1;
@@ -5462,7 +5575,9 @@ const IMPORT_VALIDATION_MAP = new Map([
   ['direction', (value) => ['ltr', 'rtl'].includes(value)],
   ['writingMode', (value) => ['horizontal-tb', 'vertical-rl'].includes(value)],
   ['resetTextFlow', (value) => typeof value === 'boolean'],
-  ['soloPageExceptions', (value) => Array.isArray(value) && value.every(item => typeof item === 'number')]
+  ['soloPageExceptions', (value) => Array.isArray(value) && value.every(item => typeof item === 'number')],
+  ['soloPageAlignments', (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value) &&
+    Object.entries(value).every(([k, v]) => /^\d+$/.test(k) && (v === 'earlier' || v === 'latter'))]
 ]);
 
 async function importProgress(event) {
@@ -6382,6 +6497,8 @@ async function parseComicInfo(zip, imageFiles) {
 
 async function openComicBook(bookRecord, metadata) {
   soloPageExceptions = [];
+  soloPageAlignments = {};
+  currentComicSpreadCanPair = false;
   comicInfoTocEntries = [];
   cbzTocBookmarkEntries = [];
   removedCbzTocPages = new Set();
@@ -6435,6 +6552,10 @@ async function openComicBook(bookRecord, metadata) {
   soloPageExceptions = Array.isArray(metadata?.soloPageExceptions)
     ? [...metadata.soloPageExceptions]
     : Array.from(comicInfo.soloPages);
+
+  soloPageAlignments = (metadata?.soloPageAlignments && typeof metadata.soloPageAlignments === 'object')
+    ? normalizeSoloPageAlignments(metadata.soloPageAlignments, comicBookPages.length)
+    : normalizeSoloPageAlignments(lerMeta.soloPageAlignments, comicBookPages.length);
 
   // Sync any compatibleHashes embedded in ler-metadata.json into IndexedDB metadata
   if (metadata && lerMeta.compatibleHashes.length > 0 && currentBookId) {
@@ -6590,7 +6711,6 @@ async function displayComicPage(pageNumber, alignToSpread = false) {
   try {
     const viewer = document.getElementById('viewer');
     const readerView = document.getElementById('reader-view');
-    const spreadToggleButton = document.getElementById('spread-toggle');
     const viewerDims = { width: viewer.clientWidth, height: viewer.clientHeight };
 
     // --- Layout Decision Logic ---
@@ -6639,24 +6759,28 @@ async function displayComicPage(pageNumber, alignToSpread = false) {
     // --- Rendering Logic ---
     pagesCurrentlyDisplayed = 0;
     readerView.classList.remove('show-spread-toggle');
-    spreadToggleButton.textContent = 'Split';
 
-    const isSoloException = soloPageExceptions.includes(targetPage);
-    const canRejoin = isSoloException &&
+    const isLandscapePortrait = viewerDims.width > viewerDims.height && !isWideComicImage(page1Dims);
+    const canPair = isLandscapePortrait &&
       computeComicPageLayout(targetPage, page1Dims, page2Dims, viewerDims, { ignoreSelfSolo: true }) === 'double';
-    if (canRejoin) {
-      readerView.classList.add('show-spread-toggle');
-      spreadToggleButton.textContent = 'Rejoin';
-    }
+    currentComicSpreadCanPair = canPair;
 
+    let soloAlignment = 'center';
     const filesToRender = [];
     if (layout === 'double') {
       filesToRender.push(page1File, page2File);
       pagesCurrentlyDisplayed = 2;
       readerView.classList.add('show-spread-toggle');
+      updateSpreadToggleButton('paired', canPair);
     } else {
       filesToRender.push(page1File);
       pagesCurrentlyDisplayed = 1;
+      if (isLandscapePortrait) {
+        soloAlignment = soloPageAlignments[targetPage] || 'center';
+        const visualSide = getSoloVisualSide(soloAlignment, currentBookDirection);
+        readerView.classList.add('show-spread-toggle');
+        updateSpreadToggleButton(visualSide, canPair);
+      }
     }
     updateTrcGroupVisibility();
 
@@ -6694,8 +6818,13 @@ async function displayComicPage(pageNumber, alignToSpread = false) {
 
     if (taskId !== currentCbzTaskId) return;
 
+    const useSoloHalfSpread = layout === 'single' && isLandscapePortrait &&
+      (soloAlignment === 'earlier' || soloAlignment === 'latter');
+
     // Calculate the total dimensions of the spread
-    const totalWidth = allDims.reduce((sum, dim) => sum + dim.width, 0);
+    const totalWidth = useSoloHalfSpread
+      ? allDims[0].width * 2
+      : allDims.reduce((sum, dim) => sum + dim.width, 0);
     const maxHeight = Math.max(...allDims.map(dim => dim.height));
 
     // Calculate the scale factor to fit the spread in the viewer
@@ -6708,6 +6837,25 @@ async function displayComicPage(pageNumber, alignToSpread = false) {
       imageElements[index].style.width = `${dim.width * scale}px`;
       imageElements[index].style.height = `${dim.height * scale}px`;
     });
+
+    if (layout === 'single' && imageElements.length === 1) {
+      imageElements[0].dataset.soloSide = useSoloHalfSpread
+        ? getSoloVisualSide(soloAlignment, currentBookDirection)
+        : 'center';
+    }
+
+    if (useSoloHalfSpread) {
+      const spacer = document.createElement('div');
+      spacer.className = 'cbz-blank-spacer';
+      spacer.setAttribute('aria-hidden', 'true');
+      spacer.style.width = imageElements[0].style.width;
+      spacer.style.height = imageElements[0].style.height;
+      if (soloAlignment === 'latter') {
+        fragment.insertBefore(spacer, imageElements[0]);
+      } else {
+        fragment.appendChild(spacer);
+      }
+    }
 
 
     viewer.innerHTML = ''; // Clear previous content
