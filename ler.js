@@ -147,6 +147,9 @@ function hideControls() {
   clearTimeout(controlsTimer);
   controls.classList.add('controls-hidden');
   readerView.classList.remove('controls-visible');
+  if (document.activeElement && controls.contains(document.activeElement)) {
+    document.activeElement.blur();
+  }
   closeEpubLayoutMenu();
   if (tocOverlay) {
     tocOverlay.style.display = 'none';
@@ -1100,11 +1103,15 @@ window.addEventListener('load', async () => {
         sliderStartValue = progressSlider.value;
       }
     };
+    const finishSliderInteraction = () => {
+      endSliderJump();
+      progressSlider.blur();
+    };
     progressSlider.addEventListener('pointerdown', captureSliderStart);
     progressSlider.addEventListener('touchstart', captureSliderStart, { passive: true });
     progressSlider.addEventListener('focus', captureSliderStart);
-    progressSlider.addEventListener('change', endSliderJump);
-    progressSlider.addEventListener('pointerup', endSliderJump);
+    progressSlider.addEventListener('change', finishSliderInteraction);
+    progressSlider.addEventListener('pointerup', finishSliderInteraction);
     progressSlider.addEventListener('blur', endSliderJump);
   }
 
@@ -4432,8 +4439,9 @@ async function handleKeyPress(event) {
     return;
   }
   const targetTag = event.target?.tagName;
-  if (targetTag === 'INPUT' || targetTag === 'TEXTAREA' || targetTag === 'SELECT' ||
-      event.target?.isContentEditable) {
+  if (event.target?.id !== 'progress-slider' &&
+      (targetTag === 'INPUT' || targetTag === 'TEXTAREA' || targetTag === 'SELECT' ||
+       event.target?.isContentEditable)) {
     return;
   }
   if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
