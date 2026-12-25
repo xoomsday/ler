@@ -107,9 +107,27 @@ function setupScrollObserver() {
 
 
 const TOP_CONTROL_TOUCH_RATIO = 0.2;
+const CONTROLS_TOUCH_GUARD_MS = 500;
 let isTouchDevice = false;
 let lastTouchTime = 0;
 let touchStartPos = null;
+let controlsAwaitingNewTouch = false;
+let controlsTouchGuardTimer = null;
+
+function armControlsTouchGuard() {
+  controlsAwaitingNewTouch = true;
+  clearTimeout(controlsTouchGuardTimer);
+  controlsTouchGuardTimer = setTimeout(() => {
+    controlsAwaitingNewTouch = false;
+    controlsTouchGuardTimer = null;
+  }, CONTROLS_TOUCH_GUARD_MS);
+}
+
+function clearControlsTouchGuard() {
+  controlsAwaitingNewTouch = false;
+  clearTimeout(controlsTouchGuardTimer);
+  controlsTouchGuardTimer = null;
+}
 
 function isEpubLayoutMenuOpen() {
   const menu = document.getElementById('epub-layout-options');
@@ -145,6 +163,7 @@ function hideControls() {
   const controls = document.getElementById('reader-controls');
   const tocOverlay = document.getElementById('toc-overlay');
   clearTimeout(controlsTimer);
+  clearControlsTouchGuard();
   controls.classList.add('controls-hidden');
   readerView.classList.remove('controls-visible');
   if (document.activeElement && controls.contains(document.activeElement)) {
@@ -558,8 +577,18 @@ async function handleContentTouchEnd(event, iframeElement = null) {
   }
 
   if (touchY <= screenHeight * TOP_CONTROL_TOUCH_RATIO) {
+    if (event.cancelable) {
+      event.preventDefault();
+    }
+    const wasVisible = readerView.classList.contains('controls-visible');
     toggleControls();
+    if (!wasVisible) {
+      armControlsTouchGuard();
+    }
   } else if (readerView.classList.contains('controls-visible')) {
+    if (event.cancelable) {
+      event.preventDefault();
+    }
     hideControls();
   }
 }
@@ -1228,6 +1257,15 @@ window.addEventListener('load', async () => {
   viewer.addEventListener('click', handleContentMouseClick);
 
   const readerControls = document.getElementById('reader-controls');
+  readerControls.addEventListener('touchstart', clearControlsTouchGuard, { capture: true, passive: true });
+  readerControls.addEventListener('pointerdown', clearControlsTouchGuard, true);
+  const swallowGhostControlEvent = (event) => {
+    if (!controlsAwaitingNewTouch) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  readerControls.addEventListener('mousedown', swallowGhostControlEvent, true);
+  readerControls.addEventListener('click', swallowGhostControlEvent, true);
   ['touchstart', 'touchmove', 'touchend', 'click', 'input'].forEach(evtName => {
     readerControls.addEventListener(evtName, resetControlsTimerIfActive, { passive: true });
   });
