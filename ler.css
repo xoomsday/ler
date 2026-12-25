@@ -1260,18 +1260,24 @@ h1 {
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
-  width: 40px;
-  height: 80px;
+  width: clamp(40px, 10%, 80px);
+  height: clamp(80px, 25%, 280px);
   background: rgba(0, 0, 0, 0.15);
   z-index: 3; /* Above the viewer but below controls */
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 2em;
+  font-size: clamp(2em, 5vmin, 3em);
   color: rgba(0, 0, 0, 0.4);
   transition: opacity 0.5s ease-in-out, background-color 0.2s;
   opacity: 0; /* Invisible by default */
+}
+
+@media (orientation: landscape) {
+  #prev-page-area, #next-page-area {
+    width: clamp(40px, 5%, 96px);
+  }
 }
 
 #reader-view.controls-visible #prev-page-area,
@@ -1300,6 +1306,7 @@ h1 {
 
 #next-page-area {
   right: 0;
+  border-radius: 10px 0 0 10px;
 }
 
 #next-page-area::after {
