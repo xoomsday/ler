@@ -285,10 +285,75 @@ body.dark-mode {
   background-color: #444;
 }
 
-.dark-mode #app-menu-options a {
+.dark-mode #end-of-book-modal {
+  background-color: #1e1e1e;
+  color: #eee;
+  border-color: #444;
+}
+
+.dark-mode .end-of-book-header,
+.dark-mode .end-of-book-actions {
+  border-color: #333;
+}
+
+.dark-mode #end-of-book-close,
+.dark-mode .end-of-book-actions button {
+  background-color: #2c2c2c;
+  border-color: #555;
+  color: #eee;
+}
+
+.dark-mode #end-of-book-library {
+  background-color: #1a73e8;
+  border-color: #1a73e8;
   color: #fff;
 }
 
-.dark-mode #app-menu-options a:hover {
-  background-color: #444;
+.dark-mode .end-of-book-item {
+  background-color: #262626;
+  border-color: #3d3d3d;
+  color: #eee;
+}
+
+.dark-mode .end-of-book-item:hover:not(.is-current) {
+  background-color: #29384d;
+  border-color: #5b8fd9;
+}
+
+.dark-mode .end-of-book-item.is-current {
+  background-color: #1a1a1a;
+  border-color: #383838;
+}
+
+.dark-mode .end-of-book-item.is-next {
+  background-color: #1e2d40;
+  border-color: #669df6;
+}
+
+.dark-mode .end-of-book-thumb {
+  background-color: #333;
+  border-color: #4a4a4a;
+  color: #aaa;
+}
+
+.dark-mode .end-of-book-state.state-unread {
+  background-color: #333;
+  color: #ccc;
+  border-color: #555;
+}
+
+.dark-mode .end-of-book-state.state-reading {
+  background-color: #1b365d;
+  color: #8ab4f8;
+  border-color: #4a78c2;
+}
+
+.dark-mode .end-of-book-state.state-finished {
+  background-color: #183a24;
+  color: #81c995;
+  border-color: #3e7a52;
+}
+
+.dark-mode .end-of-book-hint {
+  color: #aaa;
 }

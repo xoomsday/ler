@@ -55,6 +55,8 @@ let selectedBookIds = new Set();
 let forceSimpleNext = true;
 let activeCoverObjectUrls = [];
 let activeBookmarkThumbUrls = [];
+let activeEndOfBookThumbUrls = [];
+let endOfBookRenderToken = 0;
 let currentPageBookmarkTaskId = 0;
 let currentProgressMarkerTaskId = 0;
 let coverObserver = new IntersectionObserver((entries, observer) => {
@@ -226,7 +228,7 @@ function isInteractiveTarget(target) {
 }
 
 function handleMouseMove(event) {
-  if (isTouchDevice || isSyntheticMouseEvent(event)) {
+  if (isTouchDevice || isSyntheticMouseEvent(event) || isEndOfBookOverlayOpen()) {
     return;
   }
   if (event.target && event.target.closest &&
@@ -1114,7 +1116,22 @@ window.addEventListener('load', async () => {
   }
 
   addCallback('open-file-button', 'click', handleFileOpen);
-  addCallback('close-reader', 'click', closeReader);
+  addCallback('close-reader', 'click', () => closeReader());
+  const endOfBookOverlay = document.getElementById('end-of-book-overlay');
+  if (endOfBookOverlay) {
+    ['touchstart', 'touchmove', 'touchend'].forEach(evtName => {
+      endOfBookOverlay.addEventListener(evtName, (event) => event.stopPropagation(), { passive: true });
+    });
+    endOfBookOverlay.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (event.target === endOfBookOverlay) {
+        hideEndOfBookOverlay();
+      }
+    });
+  }
+  addCallback('end-of-book-close', 'click', hideEndOfBookOverlay);
+  addCallback('end-of-book-stay', 'click', hideEndOfBookOverlay);
+  addCallback('end-of-book-library', 'click', () => closeReader());
   addCallback('toc-button', 'click', toggleToc);
   addCallback('bookmark-button', 'click', toggleBookmarksOverlay);
   addCallback('jump-back-button', 'click', (event) => {
@@ -1849,13 +1866,193 @@ function destroyCurrentEpubView() {
   }
 }
 
-async function closeReader() {
+function isEndOfBookOverlayOpen() {
+  const overlay = document.getElementById('end-of-book-overlay');
+  return Boolean(overlay && overlay.style.display !== 'none');
+}
+
+function revokeEndOfBookThumbUrls() {
+  activeEndOfBookThumbUrls.forEach(url => URL.revokeObjectURL(url));
+  activeEndOfBookThumbUrls = [];
+}
+
+function hideEndOfBookOverlay() {
+  ++endOfBookRenderToken;
+  revokeEndOfBookThumbUrls();
+  const overlay = document.getElementById('end-of-book-overlay');
+  if (overlay) {
+    overlay.style.display = 'none';
+  }
+  const list = document.getElementById('end-of-book-list');
+  if (list) {
+    list.innerHTML = '';
+  }
+}
+
+function getBookSortKey(name) {
+  return (name || '').replace(/\.(cbz|epub)$/i, '').normalize('NFKC');
+}
+
+async function switchToBook(targetBookId) {
+  if (!targetBookId || isClosing) return;
+  hideEndOfBookOverlay();
+  await closeReader({ returnToLibrary: false });
+  openBook(targetBookId);
+}
+
+async function showEndOfBookOverlay() {
+  const overlay = document.getElementById('end-of-book-overlay');
+  const list = document.getElementById('end-of-book-list');
+  const heading = document.getElementById('end-of-book-heading');
+  if (!overlay || !list || !currentBookId || !db) return;
+
+  const token = ++endOfBookRenderToken;
+  const finishedBookId = currentBookId;
+  hideControls();
+
+  let allMetadata = [];
+  try {
+    allMetadata = await new Promise((resolve, reject) => {
+      const tx = db.transaction([STORE_METADATA_NAME], 'readonly');
+      const req = tx.objectStore(STORE_METADATA_NAME).getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = (e) => reject(e.target.error);
+    });
+  } catch (e) {
+    console.error('Error loading books for end-of-book overlay:', e);
+    return;
+  }
+  if (token !== endOfBookRenderToken || currentBookId !== finishedBookId) return;
+
+  const sorted = allMetadata.slice().sort((a, b) => {
+    const cmp = getBookSortKey(a.name).localeCompare(
+      getBookSortKey(b.name), undefined, { numeric: true }
+    );
+    return cmp !== 0 ? cmp : (a.bookId - b.bookId);
+  });
+
+  const currentIdx = sorted.findIndex(m => m.bookId === finishedBookId);
+  const windowSize = 5;
+  let start = 0;
+  let end = sorted.length;
+  if (currentIdx >= 0) {
+    start = Math.max(0, currentIdx - 1);
+    end = Math.min(sorted.length, currentIdx + 4);
+    if (end - start < windowSize) {
+      if (start === 0) {
+        end = Math.min(sorted.length, windowSize);
+      } else if (end === sorted.length) {
+        start = Math.max(0, end - windowSize);
+      }
+    }
+  } else {
+    end = Math.min(sorted.length, windowSize);
+  }
+  const nearby = sorted.slice(start, end);
+
+  if (heading) {
+    const currentMeta = currentIdx >= 0 ? sorted[currentIdx] : null;
+    const displayTitle = currentMeta
+      ? (currentMeta.name || '').replace(/\.(cbz|epub)$/i, '')
+      : (document.getElementById('book-title-display')?.textContent || '');
+    heading.textContent = displayTitle ? `Finished: ${displayTitle}` : 'Finished';
+  }
+
+  revokeEndOfBookThumbUrls();
+  list.innerHTML = '';
+
+  const thumbSlots = [];
+  nearby.forEach((item, offset) => {
+    const sortedIdx = start + offset;
+    const isCurrent = item.bookId === finishedBookId;
+    const isImmediateNext = currentIdx >= 0 && sortedIdx === currentIdx + 1;
+    const state = item.state || 'unread';
+    const stateText = state.charAt(0).toUpperCase() + state.slice(1);
+    const titleText = (item.name || '').replace(/\.(cbz|epub)$/i, '') || `Book ${item.bookId}`;
+
+    const row = document.createElement(isCurrent ? 'div' : 'button');
+    if (!isCurrent) row.type = 'button';
+    row.className = 'end-of-book-item' +
+      (isCurrent ? ' is-current' : '') +
+      (isImmediateNext ? ' is-next' : '');
+    row.dataset.bookId = item.bookId;
+
+    const thumb = document.createElement('div');
+    thumb.className = 'end-of-book-thumb';
+    thumb.textContent = (item.type || 'epub').toUpperCase();
+    row.appendChild(thumb);
+    thumbSlots.push({ bookId: item.bookId, thumb, titleText });
+
+    const metaDiv = document.createElement('div');
+    metaDiv.className = 'end-of-book-meta';
+
+    const titleDiv = document.createElement('div');
+    titleDiv.className = 'end-of-book-title';
+    titleDiv.textContent = titleText;
+    metaDiv.appendChild(titleDiv);
+
+    const subDiv = document.createElement('div');
+    subDiv.className = 'end-of-book-sub';
+    const badge = document.createElement('span');
+    badge.className = `end-of-book-state state-${state}`;
+    badge.textContent = stateText;
+    subDiv.appendChild(badge);
+
+    if (isCurrent) {
+      const hint = document.createElement('span');
+      hint.className = 'end-of-book-hint';
+      hint.textContent = 'Just finished';
+      subDiv.appendChild(hint);
+    } else if (isImmediateNext) {
+      const hint = document.createElement('span');
+      hint.className = 'end-of-book-hint';
+      hint.textContent = 'Next in order';
+      subDiv.appendChild(hint);
+    }
+
+    metaDiv.appendChild(subDiv);
+    row.appendChild(metaDiv);
+
+    if (!isCurrent) {
+      row.addEventListener('click', (event) => {
+        event.stopPropagation();
+        switchToBook(item.bookId);
+      });
+    }
+
+    list.appendChild(row);
+  });
+
+  overlay.style.display = 'flex';
+
+  // Populate cached cover thumbnails asynchronously
+  thumbSlots.forEach(async ({ bookId, thumb, titleText }) => {
+    try {
+      const coverRec = await getFromDB(STORE_COVERS_NAME, bookId);
+      if (token !== endOfBookRenderToken || !thumb.isConnected) return;
+      if (coverRec && coverRec.coverImage instanceof Blob) {
+        const url = URL.createObjectURL(coverRec.coverImage);
+        activeEndOfBookThumbUrls.push(url);
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = titleText;
+        thumb.textContent = '';
+        thumb.appendChild(img);
+      }
+    } catch (e) {
+      // Keep text placeholder if cover load fails
+    }
+  });
+}
+
+async function closeReader({ returnToLibrary = true } = {}) {
   if (isClosing) return; // Prevent re-entrancy
   isClosing = true;
 
   ++currentEpubOpenId;
   isNavigating = false;
   resetViewerTransform();
+  hideEndOfBookOverlay();
 
   stopReading(); // Stop any active TTS
   await saveLastLocation();
@@ -1867,17 +2064,19 @@ async function closeReader() {
   removeMouseHandlers(readerView);
   hideControls();
 
-  elementStyle('reader-view').display = 'none';
   document.getElementById('viewer').innerHTML = '';
   clearPageBookmarkIndicators();
   clearProgressBookmarkMarkers();
   clearProgressTocMarkers();
   clearJumpHistory();
-  // Restore scrolling for the main view
-  document.body.style.overflow = '';
-  // Restore flex display
-  elementStyle('book-management').display = 'flex';
   elementStyle('help-overlay').display = 'none';
+  if (returnToLibrary) {
+    elementStyle('reader-view').display = 'none';
+    // Restore scrolling for the main view
+    document.body.style.overflow = '';
+    // Restore flex display
+    elementStyle('book-management').display = 'flex';
+  }
 
   // Reset comic book specific things
   readerView.classList.remove('comic-mode');
@@ -1893,7 +2092,9 @@ async function closeReader() {
   removedCbzTocPages = new Set();
   isEditingCbzToc = false;
 
-  displayBooks(); // Refresh the book list
+  if (returnToLibrary) {
+    displayBooks(); // Refresh the book list
+  }
   currentBookId = null;
   currentBookType = null;
   currentBookDirection = 'ltr';
@@ -1901,7 +2102,9 @@ async function closeReader() {
   currentDirectionOverride = null;
   currentWritingModeOverride = null;
   currentResetTextFlow = false;
-  document.title = 'Local Ebook Reader';
+  if (returnToLibrary) {
+    document.title = 'Local Ebook Reader';
+  }
 
   isClosing = false; // Release the lock
 }
@@ -4214,8 +4417,9 @@ async function removeCurrentBookmarks() {
 let isNavigating = false;
 
 async function nextEpubPage() {
-  if (!currentView || isNavigating) return;
+  if (!currentView || isNavigating || isEndOfBookOverlayOpen()) return;
 
+  let reachedEnd = false;
   isNavigating = true;
   try {
     const prevCfi = currentView.lastLocation?.cfi;
@@ -4228,10 +4432,16 @@ async function nextEpubPage() {
     const setFinished = currentView.isFixedLayout
       ? Boolean(prevCfi && currentView.lastLocation?.cfi === prevCfi)
       : wasAtEnd;
+    reachedEnd = setFinished;
     await saveLastLocation(setFinished);
   } finally {
     pendingPageSlideDir = null;
     isNavigating = false;
+  }
+
+  if (reachedEnd) {
+    stopReading();
+    await showEndOfBookOverlay();
   }
 }
 
@@ -4253,6 +4463,7 @@ async function prevEpubPage() {
 }
 
 async function nextCbzPage() {
+  if (isEndOfBookOverlayOpen()) return;
   const nextPageNum = currentComicPage + pagesCurrentlyDisplayed;
   if (nextPageNum < comicBookPages.length) {
     pendingPageSlideDir = getPageSlideDirection(true);
@@ -4263,6 +4474,7 @@ async function nextCbzPage() {
     }
   } else {
     await saveLastLocation(true); // Mark as finished
+    await showEndOfBookOverlay();
   }
 }
 
@@ -4470,6 +4682,19 @@ function generateHelpContent(bookType) {
 async function handleKeyPress(event) {
   if (elementStyle('reader-view').display !== 'block' ||
       (!currentView && currentBookType !== 'cbz')) {
+    return;
+  }
+  if (isEndOfBookOverlayOpen()) {
+    if (event.key === 'Escape' ||
+        ((event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Backspace') &&
+         !should_move_to_next(event.key))) {
+      event.preventDefault();
+      event.stopPropagation();
+      hideEndOfBookOverlay();
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === ' ') {
+      event.preventDefault();
+      event.stopPropagation();
+    }
     return;
   }
   if (event.target && event.target.closest &&

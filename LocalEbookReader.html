@@ -81,7 +81,7 @@
       <div style="display: inline; position: absolute;
                   font-size: 8pt;
                   right: 2px; top: 0; opacity: 0.3"
-           id="dateStamp">20261225.2335</div>
+           id="dateStamp">20261226.0003</div>
       </div>
     <div id="book-grid">
       <div id="infinite-scroll-trigger"></div>
@@ -245,6 +245,19 @@
     <div id="help-overlay" style="display: none;">
       <h2>Help</h2>
       <div id="help-content"></div>
+    </div>
+    <div id="end-of-book-overlay" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="end-of-book-heading">
+      <div id="end-of-book-modal">
+        <div class="end-of-book-header">
+          <h2 id="end-of-book-heading">Finished</h2>
+          <button id="end-of-book-close" type="button" title="Stay on last page" aria-label="Stay on last page">X</button>
+        </div>
+        <div id="end-of-book-list"></div>
+        <div class="end-of-book-actions">
+          <button id="end-of-book-stay" type="button">Stay on page</button>
+          <button id="end-of-book-library" type="button">Back to Library</button>
+        </div>
+      </div>
     </div>
   </div>
 
