@@ -198,15 +198,19 @@ the browser's IndexedDB.
           words even when omitted in later occurrences.
     *   **Keyboard Navigation**:
         *   **For All Views**:
-            *   `ArrowLeft` / `ArrowRight`: Navigate between pages.
-            *   `d`: Toggle **d**ark mode.
+            *   `ArrowLeft` / `ArrowRight`: Turn page left / right.
+            *   `Space` / `Backspace`: Next / previous page.
             *   `Alt+←` / `Alt+→`: Jump back / forward through recent
               jump history.
+            *   `d`: Toggle **d**ark mode.
+            *   `.`: Show/hide reader controls.
+            *   `q` / `Q`: Close reader (return to library).
             *   `?`: Show or hide the keyboard shortcuts help screen.
         *   **For EPUB Reader**:
             *   `ArrowUp` / `+` / `=`: Increase the font size.
             *   `ArrowDown` / `-` / `_`: Decrease the font size.
-            *   `[` / `]`: Increase or decrease the line spacing.
+            *   `[` / `]`: Decrease or increase the line spacing.
+            *   `0`: Reset font size, line spacing, and font face.
             *   `f`: Toggle **f**ont (serif/sans-serif).
             *   `m`: Toggle TOC/**m**enu overlay.
             *   `b`: Add **b**ookmark at current location.

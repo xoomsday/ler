@@ -4682,28 +4682,34 @@ function generateHelpContent(bookType) {
   let shortcuts = [];
   if (bookType === 'cbz') {
     shortcuts = [
-      { key: '←', description: 'Previous page' },
-      { key: '→', description: 'Next page' },
-      { key: 'd', description: 'Toggle dark mode' },
+      { key: '← / →', description: 'Turn page left / right' },
+      { key: 'Space / Backspace', description: 'Next / previous page' },
+      { key: 'Alt+← / Alt+→', description: 'Jump back / forward' },
       { key: 's', description: 'Cycle spread layout (paired / solo center / left / right)' },
       { key: 'm', description: 'Toggle Bookmarks' },
       { key: 'b', description: 'Add bookmark' },
-      { key: 'B', description: 'Remove bookmark' },
-      { key: 'Alt+← / Alt+→', description: 'Jump back / forward' },
+      { key: 'B', description: 'Remove bookmark(s) on current screen' },
+      { key: 'd', description: 'Toggle dark mode' },
+      { key: '.', description: 'Show/hide reader controls' },
+      { key: 'q / Q', description: 'Close reader (back to library)' },
       { key: '?', description: 'Show/hide this help' }
     ];
   } else { // epub
     shortcuts = [
-      { key: '←', description: 'Previous page' },
-      { key: '→', description: 'Next page' },
-      { key: '↑', description: 'Increase font size' },
-      { key: '↓', description: 'Decrease font size' },
-      { key: 'f', description: 'Toggle font (serif/sans-serif)' },
-      { key: 'd', description: 'Toggle dark mode' },
-      { key: 'm', description: 'Toggle TOC/Bookmark' },
-      { key: 'b', description: 'Add bookmark' },
-      { key: 'B', description: 'Remove bookmark' },
+      { key: '← / →', description: 'Turn page left / right' },
+      { key: 'Space / Backspace', description: 'Next / previous page' },
       { key: 'Alt+← / Alt+→', description: 'Jump back / forward' },
+      { key: '↑ / + / =', description: 'Increase font size' },
+      { key: '↓ / - / _', description: 'Decrease font size' },
+      { key: '[ / ]', description: 'Decrease / increase line spacing' },
+      { key: '0', description: 'Reset font & line spacing' },
+      { key: 'f', description: 'Toggle font (serif / sans-serif)' },
+      { key: 'd', description: 'Toggle dark mode' },
+      { key: 'm', description: 'Toggle Table of Contents' },
+      { key: 'b', description: 'Add bookmark' },
+      { key: 'B', description: 'Remove bookmark(s) on current screen' },
+      { key: '.', description: 'Show/hide reader controls' },
+      { key: 'q / Q', description: 'Close reader (back to library)' },
       { key: '?', description: 'Show/hide this help' }
     ];
   }

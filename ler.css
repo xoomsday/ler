@@ -1425,9 +1425,22 @@ h1 {
   transform: translate(-50%, -50%);
   background: #fff;
   border: 1px solid #ccc;
-  padding: 2em;
+  padding: 1.25em 1.5em;
+  max-width: min(90vw, 480px);
+  max-height: 85vh;
+  overflow-y: auto;
+  box-sizing: border-box;
   z-index: 100;
   box-shadow: 0 0 10px rgba(0,0,0,0.5);
+}
+
+#help-overlay h2 {
+  margin-top: 0;
+  margin-bottom: 0.6em;
+}
+
+#help-overlay p {
+  margin: 0.45em 0;
 }
 
 #help-close {
