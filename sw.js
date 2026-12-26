@@ -1,4 +1,4 @@
-const CACHE_SERIAL = '79';
+const CACHE_SERIAL = '80';
 const CACHE_BASE = 'ler-cache-';
 const CACHE_NAME = CACHE_BASE + CACHE_SERIAL;
 
@@ -19,6 +19,8 @@ const assetsToCache = [
   './foliate-js/text-walker.js',
   './foliate-js/vendor/zip.js',
   './LER.svg',
+  './LER-192.png',
+  './LER-512.png',
   './manifest.json'
 ];
 
