@@ -4640,7 +4640,7 @@ async function handleCbzKeyPress(event) {
     }
     break;
   case 'd':
-    toggleDirection();
+    toggleDarkMode();
     break;
   case 's':
     toggleSpread();
@@ -4684,7 +4684,7 @@ function generateHelpContent(bookType) {
     shortcuts = [
       { key: '←', description: 'Previous page' },
       { key: '→', description: 'Next page' },
-      { key: 'd', description: 'Toggle reading direction (LTR/RTL)' },
+      { key: 'd', description: 'Toggle dark mode' },
       { key: 's', description: 'Cycle spread layout (paired / solo center / left / right)' },
       { key: 'm', description: 'Toggle Bookmarks' },
       { key: 'b', description: 'Add bookmark' },

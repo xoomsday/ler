@@ -199,6 +199,7 @@ the browser's IndexedDB.
     *   **Keyboard Navigation**:
         *   **For All Views**:
             *   `ArrowLeft` / `ArrowRight`: Navigate between pages.
+            *   `d`: Toggle **d**ark mode.
             *   `Alt+←` / `Alt+→`: Jump back / forward through recent
               jump history.
             *   `?`: Show or hide the keyboard shortcuts help screen.
@@ -207,12 +208,10 @@ the browser's IndexedDB.
             *   `ArrowDown` / `-` / `_`: Decrease the font size.
             *   `[` / `]`: Increase or decrease the line spacing.
             *   `f`: Toggle **f**ont (serif/sans-serif).
-            *   `d`: Toggle **d**ark mode.
             *   `m`: Toggle TOC/**m**enu overlay.
             *   `b`: Add **b**ookmark at current location.
             *   `B`: Remove **b**ookmark(s) on the current screen.
         *   **For Comic Reader**:
-            *   `d`: Toggle reading **d**irection (LTR/RTL).
             *   `s`: Cycle **s**pread layout (paired / solo center /
               left / right).
             *   `m`: Toggle Bookmarks overlay.
@@ -266,8 +265,7 @@ the browser's IndexedDB.
     rate and pitch.
 10. **Adjust Display (Comic)**: Use the on-screen pill controls to
     toggle reading direction (LTR/RTL) or cycle spread layout (paired /
-    solo center / left / right). Use the `d` and `s` keys for the same
-    actions.
+    solo center / left / right), or press `s` to cycle spread layout.
 11. **Use TOC/Bookmarks**: Click the `☰` (Table of Contents, EPUB and
     CBZ with ToC entries) or `🔖` (Bookmarks, EPUB and CBZ) buttons to
     access those features, and `↩` / `↪` (or `Alt+←` / `Alt+→`) to jump
