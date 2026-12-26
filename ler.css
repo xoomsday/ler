@@ -54,7 +54,7 @@ h1 {
   position: sticky;
   top: 0;
   background: white;
-  z-index: 2;
+  z-index: 20;
   padding: 0.5em;
   border-bottom: 1px solid #ccc;
   display: flex;
@@ -107,7 +107,7 @@ h1 {
   background-color: #f9f9f9;
   min-width: 160px;
   box-shadow: 0px 8px 16px 0px rgba(0,0,0,0.2);
-  z-index: 1;
+  z-index: 20;
   border: 1px solid #ccc;
   border-radius: 3px;
 }
@@ -131,6 +131,35 @@ h1 {
   margin: 0;
   border: none;
   border-top: 1px solid #ddd;
+}
+
+#tag-filter-options {
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.tag-filter-empty {
+  padding: 12px 16px;
+  color: #666;
+  font-size: 0.9em;
+}
+
+.tag-filter-manage-btn {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 16px;
+  border: none;
+  background: transparent;
+  color: #0056b3;
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tag-filter-manage-btn:hover {
+  background-color: #f1f1f1;
 }
 
 #app-menu-options a {
@@ -1465,6 +1494,7 @@ h1 {
 
 #tag-editor-modal {
   background-color: white;
+  color: #222;
   padding: 2em;
   border-radius: 5px;
   width: 90%;
@@ -1535,6 +1565,208 @@ h1 {
   padding-top: 1em;
   border-top: 1px solid #eee;
   text-align: right;
+}
+
+/* --- Tag Manager Modal --- */
+#tag-manager-overlay {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(0, 0, 0, 0.55);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+#tag-manager-modal {
+  width: min(460px, 100%);
+  max-height: 85vh;
+  background: #fff;
+  color: #222;
+  border: 1px solid #ccc;
+  border-radius: 10px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.3);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.tag-manager-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75em;
+  padding: 0.85em 1em;
+  border-bottom: 1px solid #e5e5e5;
+}
+
+.tag-manager-header h2 {
+  margin: 0;
+  font-size: 1.05em;
+  font-weight: 600;
+}
+
+#tag-manager-close {
+  border: 1px solid #ccc;
+  background: #f5f5f5;
+  color: #333;
+  border-radius: 4px;
+  padding: 0.2em 0.55em;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tag-manager-create {
+  display: flex;
+  gap: 0.5em;
+  padding: 0.75em 1em;
+  border-bottom: 1px solid #ececec;
+}
+
+#tag-manager-new-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0.45em 0.65em;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font: inherit;
+}
+
+#tag-manager-add-btn {
+  padding: 0.45em 0.9em;
+  border: 1px solid #1a73e8;
+  border-radius: 4px;
+  background: #1a73e8;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tag-manager-error {
+  margin: 0.5em 1em 0;
+  padding: 0.45em 0.7em;
+  border-radius: 4px;
+  background: #fdecec;
+  border: 1px solid #e6a8a8;
+  color: #a50e0e;
+  font-size: 0.88em;
+}
+
+#tag-manager-list {
+  overflow-y: auto;
+  padding: 0.5em 1em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  min-height: 72px;
+}
+
+.tag-manager-empty {
+  padding: 1.2em 0.5em;
+  text-align: center;
+  color: #666;
+  font-size: 0.92em;
+}
+
+.tag-manager-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6em;
+  padding: 0.45em 0.65em;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  background: #fafafa;
+}
+
+.tag-manager-info {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55em;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tag-manager-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-manager-count {
+  font-size: 0.8em;
+  color: #666;
+  flex-shrink: 0;
+}
+
+.tag-manager-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35em;
+  flex-shrink: 0;
+}
+
+.tag-manager-rename,
+.tag-manager-cancel {
+  padding: 0.25em 0.55em;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  background: #f5f5f5;
+  color: #333;
+  cursor: pointer;
+  font-size: 0.85em;
+}
+
+.tag-manager-delete {
+  padding: 0.25em 0.55em;
+  border: 1px solid #e6a8a8;
+  border-radius: 4px;
+  background: #fdecec;
+  color: #a50e0e;
+  cursor: pointer;
+  font-size: 0.85em;
+}
+
+.tag-manager-rename-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0.3em 0.5em;
+  border: 1px solid #1a73e8;
+  border-radius: 4px;
+  font: inherit;
+}
+
+.tag-manager-save {
+  padding: 0.25em 0.6em;
+  border: 1px solid #2e7d32;
+  border-radius: 4px;
+  background: #e6f4ea;
+  color: #137333;
+  cursor: pointer;
+  font-weight: bold;
+  font-size: 0.85em;
+  flex-shrink: 0;
+}
+
+.tag-manager-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0.75em 1em;
+  border-top: 1px solid #e5e5e5;
+}
+
+#tag-manager-done {
+  padding: 0.45em 0.9em;
+  border-radius: 5px;
+  border: 1px solid #ccc;
+  background: #f5f5f5;
+  color: #222;
+  cursor: pointer;
+  font-size: 0.9em;
 }
 
 #book-title-display {

@@ -57,6 +57,7 @@
         <div id="app-menu-options" class="filter-options">
           <a href="#" id="export-progress-menu-item">Export Progress</a>
           <a href="#" id="import-progress-menu-item">Import Progress</a>
+          <a href="#" id="manage-tags-menu-item">Edit Tags...</a>
           <a href="#" id="dark-mode-menu-item">Toggle Dark Mode</a>
           <a href="#" id="quit-app-menu-item">Quit</a>
         </div>
@@ -82,7 +83,7 @@
       <div style="display: inline; position: absolute;
                   font-size: 8pt;
                   right: 2px; top: 0; opacity: 0.3"
-           id="dateStamp">20261226.1203</div>
+           id="dateStamp">20261226.1223</div>
       </div>
     <div id="book-grid">
       <div id="infinite-scroll-trigger"></div>
@@ -293,6 +294,24 @@
       <div id="tag-editor-actions">
         <button id="tag-editor-cancel">Cancel</button>
         <button id="tag-editor-save">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="tag-manager-overlay" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="tag-manager-heading">
+    <div id="tag-manager-modal">
+      <div class="tag-manager-header">
+        <h2 id="tag-manager-heading">Edit Tags</h2>
+        <button id="tag-manager-close" type="button" title="Close" aria-label="Close">X</button>
+      </div>
+      <div class="tag-manager-create">
+        <input type="text" id="tag-manager-new-input" placeholder="New tag name" aria-label="New tag name">
+        <button id="tag-manager-add-btn" type="button">Add</button>
+      </div>
+      <div id="tag-manager-error" class="tag-manager-error" role="alert" style="display: none;"></div>
+      <div id="tag-manager-list"></div>
+      <div class="tag-manager-actions">
+        <button id="tag-manager-done" type="button">Close</button>
       </div>
     </div>
   </div>

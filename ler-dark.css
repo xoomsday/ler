@@ -242,6 +242,18 @@ body.dark-mode {
   border-top-color: #555;
 }
 
+.dark-mode .tag-filter-empty {
+  color: #aaa;
+}
+
+.dark-mode .tag-filter-manage-btn {
+  color: #8ab4f8;
+}
+
+.dark-mode .tag-filter-manage-btn:hover {
+  background-color: #444;
+}
+
 .dark-mode #epub-layout-toggle.active {
   background-color: #1c3d5a;
   color: #8cc8ff;
@@ -356,4 +368,97 @@ body.dark-mode {
 
 .dark-mode .end-of-book-hint {
   color: #aaa;
+}
+
+.dark-mode #tag-editor-modal {
+  background-color: #1e1e1e;
+  color: #eee;
+  border: 1px solid #444;
+}
+
+.dark-mode .tag-container {
+  border-color: #444;
+  background-color: #141414;
+}
+
+.dark-mode .tag-pill.add-tag {
+  background-color: #333;
+  color: #eee;
+}
+
+.dark-mode #new-tag-name {
+  background-color: #222;
+  border-color: #555;
+  color: #fff;
+}
+
+.dark-mode #add-tag-btn,
+.dark-mode #tag-editor-actions button {
+  background-color: #2c2c2c;
+  border: 1px solid #555;
+  color: #eee;
+}
+
+.dark-mode #tag-editor-actions {
+  border-top-color: #333;
+}
+
+.dark-mode #tag-manager-modal {
+  background-color: #1e1e1e;
+  color: #eee;
+  border-color: #444;
+}
+
+.dark-mode .tag-manager-header,
+.dark-mode .tag-manager-create,
+.dark-mode .tag-manager-actions {
+  border-color: #333;
+}
+
+.dark-mode #tag-manager-close,
+.dark-mode #tag-manager-done,
+.dark-mode .tag-manager-rename,
+.dark-mode .tag-manager-cancel {
+  background-color: #2c2c2c;
+  border-color: #555;
+  color: #eee;
+}
+
+.dark-mode #tag-manager-new-input,
+.dark-mode .tag-manager-rename-input {
+  background-color: #141414;
+  border-color: #555;
+  color: #fff;
+}
+
+.dark-mode .tag-manager-rename-input {
+  border-color: #8ab4f8;
+}
+
+.dark-mode .tag-manager-error {
+  background-color: #3c1c1c;
+  border-color: #8c3b3b;
+  color: #f28b82;
+}
+
+.dark-mode .tag-manager-empty,
+.dark-mode .tag-manager-count {
+  color: #aaa;
+}
+
+.dark-mode .tag-manager-item {
+  background-color: #262626;
+  border-color: #3d3d3d;
+}
+
+.dark-mode .tag-manager-delete {
+  background-color: #3c1c1c;
+  border-color: #8c3b3b;
+  color: #f28b82;
+}
+
+.dark-mode .tag-manager-save {
+  background-color: #1e3a28;
+  border-color: #3d7a52;
+  color: #9be7b4;
 }

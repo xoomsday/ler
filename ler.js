@@ -1409,12 +1409,31 @@ window.addEventListener('load', async () => {
   });
 
   window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !event.isComposing) {
+      if (elementStyle('tag-manager-overlay').display !== 'none') {
+        event.preventDefault();
+        if (tagManagerEditingId !== null) {
+          tagManagerEditingId = null;
+          clearTagManagerError();
+          renderTagManagerList();
+        } else {
+          closeTagManager();
+        }
+        return;
+      }
+      if (elementStyle('tag-editor-overlay').display !== 'none') {
+        event.preventDefault();
+        closeTagEditor();
+        return;
+      }
+    }
     if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) {
       return;
     }
     if (isSelectionModeActive ||
         elementStyle('reader-view').display !== 'none' ||
-        elementStyle('tag-editor-overlay').display !== 'none') {
+        elementStyle('tag-editor-overlay').display !== 'none' ||
+        elementStyle('tag-manager-overlay').display !== 'none') {
       return;
     }
     const targetTag = event.target && event.target.tagName;
@@ -1475,6 +1494,12 @@ window.addEventListener('load', async () => {
     appMenuOptions.classList.remove('show');
   });
 
+  addCallback('manage-tags-menu-item', 'click', (e) => {
+    e.preventDefault();
+    appMenuOptions.classList.remove('show');
+    openTagManager();
+  });
+
   addCallback('dark-mode-menu-item', 'click', (e) => {
     e.preventDefault();
     toggleDarkMode();
@@ -1513,9 +1538,27 @@ window.addEventListener('load', async () => {
   addCallback('tag-editor-save', 'click', saveBookTags);
   addCallback('add-tag-btn', 'click', addNewTagFromInput);
   addCallback('new-tag-name', 'keydown', (e) => {
+    if (e.isComposing) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       addNewTagFromInput();
+    }
+  });
+
+  // Tag Manager buttons
+  addCallback('tag-manager-close', 'click', closeTagManager);
+  addCallback('tag-manager-done', 'click', closeTagManager);
+  addCallback('tag-manager-overlay', 'click', (e) => {
+    if (e.target === e.currentTarget) {
+      closeTagManager();
+    }
+  });
+  addCallback('tag-manager-add-btn', 'click', createTagFromManager);
+  addCallback('tag-manager-new-input', 'keydown', (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      createTagFromManager();
     }
   });
   setupScrollObserver();
@@ -1698,13 +1741,28 @@ async function populateTagFilter() {
 
   populateBulkTagDropdowns(tags); // New call to populate bulk dropdowns
 
+  const appendManageTagsAction = () => {
+    const manageDivider = document.createElement('hr');
+    manageDivider.className = 'filter-options-divider';
+    optionsContainer.appendChild(manageDivider);
+
+    const manageBtn = document.createElement('button');
+    manageBtn.type = 'button';
+    manageBtn.className = 'tag-filter-manage-btn';
+    manageBtn.textContent = 'Edit Tags...';
+    manageBtn.addEventListener('click', () => {
+      optionsContainer.classList.remove('show');
+      openTagManager();
+    });
+    optionsContainer.appendChild(manageBtn);
+  };
+
   if (tags.length === 0) {
     const message = document.createElement('div');
-    message.style.padding = '12px 16px';
-    message.style.color = '#888';
-    message.style.fontSize = '0.9em';
+    message.className = 'tag-filter-empty';
     message.textContent = 'No tags created yet.';
     optionsContainer.appendChild(message);
+    appendManageTagsAction();
     updateTagFilterUI();
     return;
   }
@@ -1758,6 +1816,7 @@ async function populateTagFilter() {
     label.appendChild(document.createTextNode(` ${tag.name}`));
     optionsContainer.appendChild(label);
   });
+  appendManageTagsAction();
   updateTagFilterUI();
 }
 
@@ -1778,30 +1837,79 @@ function populateBulkTagDropdowns(tags) {
     option2.textContent = tag.name;
     removeSelect.appendChild(option2);
   });
+
+  const newTagOption = document.createElement('option');
+  newTagOption.value = '__new__';
+  newTagOption.textContent = '+ New tag...';
+  addSelect.appendChild(newTagOption);
 }
 
 async function bulkAddTag(event) {
-  const tagId = parseInt(event.target.value, 10);
-  if (!tagId || selectedBookIds.size === 0) return;
-
-  const transaction = db.transaction([STORE_BOOK_TAGS_NAME], 'readwrite');
-  const store = transaction.objectStore(STORE_BOOK_TAGS_NAME);
-
-  for (const bookId of selectedBookIds) {
-    // This could create duplicates, but it's safe for now.
-    // A robust implementation would check for existence first.
-    store.add({ bookId, tagId });
+  const rawValue = event.target.value;
+  if (!rawValue || selectedBookIds.size === 0) {
+    event.target.value = '';
+    return;
   }
 
-  await new Promise(resolve => transaction.oncomplete = resolve);
-  const tagName = event.target.options[event.target.selectedIndex].text;
+  let tagId;
+  let tagName;
+
+  if (rawValue === '__new__') {
+    event.target.value = '';
+    const entered = prompt('Enter a new tag name:');
+    const normalized = normalizeTagName(entered);
+    if (!normalized) return;
+    try {
+      const tag = await createOrGetTag(normalized);
+      if (!tag) return;
+      tagId = tag.id;
+      tagName = tag.name;
+      if (tag.created) {
+        await populateTagFilter();
+      }
+    } catch (err) {
+      console.error('Failed to create tag:', err);
+      alert('Failed to create tag.');
+      return;
+    }
+  } else {
+    tagId = parseInt(rawValue, 10);
+    if (!tagId) {
+      event.target.value = '';
+      return;
+    }
+    tagName = event.target.options[event.target.selectedIndex].text;
+    event.target.value = '';
+  }
+
+  await new Promise((resolve, reject) => {
+    const transaction = db.transaction([STORE_BOOK_TAGS_NAME], 'readwrite');
+    const store = transaction.objectStore(STORE_BOOK_TAGS_NAME);
+    const req = store.index('by_tagId').getAll(tagId);
+    req.onsuccess = (e) => {
+      const alreadyTaggedBookIds = new Set(e.target.result.map(assoc => assoc.bookId));
+      for (const bookId of selectedBookIds) {
+        if (!alreadyTaggedBookIds.has(bookId)) {
+          store.add({ bookId, tagId });
+        }
+      }
+    };
+    transaction.oncomplete = resolve;
+    transaction.onerror = (e) => reject(e.target.error);
+  });
+
+  if (document.querySelector('#tag-filter-options input[name="tag"]:checked')) {
+    displayBooks();
+  }
   alert(`${selectedBookIds.size} book(s) tagged with "${tagName}".`);
-  event.target.value = ""; // Reset dropdown
 }
 
 async function bulkRemoveTag(event) {
   const tagId = parseInt(event.target.value, 10);
-  if (!tagId || selectedBookIds.size === 0) return;
+  if (!tagId || selectedBookIds.size === 0) {
+    event.target.value = '';
+    return;
+  }
 
   const transaction = db.transaction([STORE_BOOK_TAGS_NAME], 'readwrite');
   const store = transaction.objectStore(STORE_BOOK_TAGS_NAME);
@@ -1822,8 +1930,11 @@ async function bulkRemoveTag(event) {
 
   await new Promise(resolve => transaction.oncomplete = resolve);
   const tagName = event.target.options[event.target.selectedIndex].text;
-  alert(`Tag "${tagName}" removed from ${selectedBookIds.size} book(s).`);
   event.target.value = ""; // Reset dropdown
+  if (document.querySelector('#tag-filter-options input[name="tag"]:checked')) {
+    displayBooks();
+  }
+  alert(`Tag "${tagName}" removed from ${selectedBookIds.size} book(s).`);
 }
 
 async function bulkDelete() {
@@ -5081,6 +5192,39 @@ function deleteBook(bookId, shouldRefresh = true) {
   };
 }
 
+// --- Shared Tag Helpers ---
+function normalizeTagName(rawName) {
+  return (rawName || '').trim().toLowerCase();
+}
+
+function createOrGetTag(rawName) {
+  const tagName = normalizeTagName(rawName);
+  if (!tagName) return Promise.resolve(null);
+
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction([STORE_TAGS_NAME], 'readwrite');
+    const store = transaction.objectStore(STORE_TAGS_NAME);
+    const nameIndex = store.index('by_name');
+    let result = null;
+
+    const getReq = nameIndex.get(tagName);
+    getReq.onsuccess = (event) => {
+      const existing = event.target.result;
+      if (existing) {
+        result = { id: existing.id, name: existing.name, created: false };
+      } else {
+        const addReq = store.add({ name: tagName });
+        addReq.onsuccess = (addEvent) => {
+          result = { id: addEvent.target.result, name: tagName, created: true };
+        };
+      }
+    };
+
+    transaction.oncomplete = () => resolve(result);
+    transaction.onerror = (event) => reject(event.target.error);
+  });
+}
+
 // --- Tag Editor Logic ---
 let tagEditorState = {
   bookId: null,
@@ -5109,6 +5253,7 @@ async function openTagEditor(bookId, bookName) {
 
   const [allTags, bookTags] = await Promise.all([allTagsPromise, bookTagsPromise]);
 
+  allTags.sort((a, b) => a.name.localeCompare(b.name));
   tagEditorState.allTags = allTags;
   tagEditorState.currentTagIds = new Set(bookTags.map(bt => bt.tagId));
 
@@ -5123,8 +5268,6 @@ function renderTagsInEditor() {
   const allTagsContainer = document.getElementById('all-tags');
   currentTagsContainer.innerHTML = '';
   allTagsContainer.innerHTML = '';
-
-  const tagsById = new Map(tagEditorState.allTags.map(t => [t.id, t]));
 
   tagEditorState.allTags.forEach(tag => {
     const isCurrent = tagEditorState.currentTagIds.has(tag.id);
@@ -5157,30 +5300,25 @@ function renderTagsInEditor() {
 
 async function addNewTagFromInput() {
   const input = document.getElementById('new-tag-name');
-  const tagName = input.value.trim().toLowerCase();
+  const tagName = normalizeTagName(input.value);
   if (!tagName) return;
 
-  // Check if tag already exists
-  const existingTag = tagEditorState.allTags.find(t => t.name === tagName);
-  if (existingTag) {
-    tagEditorState.currentTagIds.add(existingTag.id);
+  try {
+    const tag = await createOrGetTag(tagName);
+    if (!tag) return;
+    if (!tagEditorState.allTags.some(t => t.id === tag.id)) {
+      tagEditorState.allTags.push({ id: tag.id, name: tag.name });
+      tagEditorState.allTags.sort((a, b) => a.name.localeCompare(b.name));
+    }
+    tagEditorState.currentTagIds.add(tag.id);
     input.value = '';
+    if (tag.created) {
+      await populateTagFilter(); // Refresh the filter dropdown
+    }
     renderTagsInEditor();
-    return;
+  } catch (err) {
+    console.error('Failed to add tag:', err);
   }
-
-  // Tag doesn't exist, create it
-  const transaction = db.transaction([STORE_TAGS_NAME], 'readwrite');
-  const request = transaction.objectStore(STORE_TAGS_NAME).add({ name: tagName });
-
-  request.onsuccess = (event) => {
-    const newTagId = event.target.result;
-    tagEditorState.allTags.push({ id: newTagId, name: tagName });
-    tagEditorState.currentTagIds.add(newTagId);
-    input.value = '';
-    populateTagFilter(); // Refresh the filter dropdown
-    renderTagsInEditor();
-  };
 }
 
 async function saveBookTags() {
@@ -5222,6 +5360,354 @@ async function saveBookTags() {
 function closeTagEditor() {
   elementStyle('tag-editor-overlay').display = 'none';
   tagEditorState = { bookId: null, currentTagIds: new Set(), allTags: [] };
+}
+
+// --- Tag Manager Logic ---
+let tagManagerEditingId = null;
+
+function showTagManagerError(message) {
+  const errorEl = document.getElementById('tag-manager-error');
+  if (!errorEl) return;
+  errorEl.textContent = message;
+  errorEl.style.display = 'block';
+}
+
+function clearTagManagerError() {
+  const errorEl = document.getElementById('tag-manager-error');
+  if (!errorEl) return;
+  errorEl.textContent = '';
+  errorEl.style.display = 'none';
+}
+
+async function openTagManager() {
+  tagManagerEditingId = null;
+  clearTagManagerError();
+  const input = document.getElementById('tag-manager-new-input');
+  if (input) input.value = '';
+
+  const tagCount = await renderTagManagerList();
+  elementStyle('tag-manager-overlay').display = 'flex';
+
+  const isCoarsePointer = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  if (input && tagCount === 0 && !isTouchDevice && !isCoarsePointer) {
+    input.focus();
+  }
+}
+
+function closeTagManager() {
+  elementStyle('tag-manager-overlay').display = 'none';
+  tagManagerEditingId = null;
+  clearTagManagerError();
+}
+
+async function renderTagManagerList() {
+  const listEl = document.getElementById('tag-manager-list');
+  if (!listEl) return 0;
+
+  const { allTags, allBookTags } = await new Promise((resolve, reject) => {
+    const transaction = db.transaction([STORE_TAGS_NAME, STORE_BOOK_TAGS_NAME], 'readonly');
+    let tagsResult = [];
+    let bookTagsResult = [];
+    transaction.objectStore(STORE_TAGS_NAME).getAll().onsuccess = (e) => {
+      tagsResult = e.target.result;
+    };
+    transaction.objectStore(STORE_BOOK_TAGS_NAME).getAll().onsuccess = (e) => {
+      bookTagsResult = e.target.result;
+    };
+    transaction.oncomplete = () => resolve({ allTags: tagsResult, allBookTags: bookTagsResult });
+    transaction.onerror = (e) => reject(e.target.error);
+  });
+
+  allTags.sort((a, b) => a.name.localeCompare(b.name));
+
+  const bookIdsByTagId = new Map();
+  allBookTags.forEach(assoc => {
+    if (!bookIdsByTagId.has(assoc.tagId)) {
+      bookIdsByTagId.set(assoc.tagId, new Set());
+    }
+    bookIdsByTagId.get(assoc.tagId).add(assoc.bookId);
+  });
+
+  listEl.innerHTML = '';
+
+  if (allTags.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'tag-manager-empty';
+    empty.textContent = 'No tags yet. Add one above.';
+    listEl.appendChild(empty);
+    return 0;
+  }
+
+  let focusRenameInput = null;
+
+  allTags.forEach(tag => {
+    const bookCount = bookIdsByTagId.has(tag.id) ? bookIdsByTagId.get(tag.id).size : 0;
+    const item = document.createElement('div');
+    item.className = 'tag-manager-item';
+    item.dataset.tagId = tag.id;
+
+    if (tagManagerEditingId === tag.id) {
+      item.classList.add('is-editing');
+      const renameInput = document.createElement('input');
+      renameInput.type = 'text';
+      renameInput.className = 'tag-manager-rename-input';
+      renameInput.value = tag.name;
+      renameInput.setAttribute('aria-label', `Rename tag ${tag.name}`);
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'tag-manager-save';
+      saveBtn.textContent = '✓';
+      saveBtn.title = 'Save rename';
+      saveBtn.setAttribute('aria-label', 'Save rename');
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'tag-manager-cancel';
+      cancelBtn.textContent = 'Cancel';
+
+      const commitRename = async () => {
+        const ok = await renameTag(tag.id, renameInput.value);
+        if (!ok) {
+          renameInput.focus();
+          renameInput.select();
+        }
+      };
+
+      const cancelRename = () => {
+        tagManagerEditingId = null;
+        clearTagManagerError();
+        renderTagManagerList();
+      };
+
+      renameInput.addEventListener('keydown', (e) => {
+        if (e.isComposing) return;
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          commitRename();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          cancelRename();
+        }
+      });
+
+      saveBtn.addEventListener('click', commitRename);
+      cancelBtn.addEventListener('click', cancelRename);
+
+      item.appendChild(renameInput);
+      item.appendChild(saveBtn);
+      item.appendChild(cancelBtn);
+      focusRenameInput = renameInput;
+    } else {
+      const info = document.createElement('div');
+      info.className = 'tag-manager-info';
+
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'tag-manager-name';
+      nameSpan.textContent = tag.name;
+
+      const countSpan = document.createElement('span');
+      countSpan.className = 'tag-manager-count';
+      countSpan.textContent = bookCount === 1 ? '1 book' : `${bookCount} books`;
+
+      info.appendChild(nameSpan);
+      info.appendChild(countSpan);
+
+      const rowActions = document.createElement('div');
+      rowActions.className = 'tag-manager-row-actions';
+
+      const renameBtn = document.createElement('button');
+      renameBtn.type = 'button';
+      renameBtn.className = 'tag-manager-rename';
+      renameBtn.textContent = '✎';
+      renameBtn.title = 'Rename tag';
+      renameBtn.setAttribute('aria-label', `Rename tag ${tag.name}`);
+      renameBtn.addEventListener('click', () => {
+        tagManagerEditingId = tag.id;
+        clearTagManagerError();
+        renderTagManagerList();
+      });
+
+      const deleteBtn = document.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.className = 'tag-manager-delete';
+      deleteBtn.textContent = 'X';
+      deleteBtn.title = 'Delete tag';
+      deleteBtn.setAttribute('aria-label', `Delete tag ${tag.name}`);
+      deleteBtn.addEventListener('click', () => {
+        deleteTag(tag.id, tag.name, bookCount);
+      });
+
+      rowActions.appendChild(renameBtn);
+      rowActions.appendChild(deleteBtn);
+
+      item.appendChild(info);
+      item.appendChild(rowActions);
+    }
+
+    listEl.appendChild(item);
+  });
+
+  if (focusRenameInput) {
+    focusRenameInput.focus();
+    focusRenameInput.select();
+  }
+
+  return allTags.length;
+}
+
+async function createTagFromManager() {
+  const input = document.getElementById('tag-manager-new-input');
+  if (!input) return;
+  const tagName = normalizeTagName(input.value);
+  if (!tagName) {
+    input.focus();
+    return;
+  }
+
+  try {
+    const result = await createOrGetTag(tagName);
+    if (!result) return;
+    if (!result.created) {
+      showTagManagerError(`Tag "${result.name}" already exists.`);
+      input.focus();
+      input.select();
+      return;
+    }
+    input.value = '';
+    clearTagManagerError();
+    await populateTagFilter();
+    await renderTagManagerList();
+  } catch (err) {
+    console.error('Failed to create tag:', err);
+    showTagManagerError('Failed to create tag.');
+  }
+}
+
+async function renameTag(tagId, rawNewName) {
+  const newName = normalizeTagName(rawNewName);
+  if (!newName) {
+    showTagManagerError('Tag name cannot be empty.');
+    return false;
+  }
+
+  try {
+    const outcome = await new Promise((resolve, reject) => {
+      const transaction = db.transaction([STORE_TAGS_NAME], 'readwrite');
+      const store = transaction.objectStore(STORE_TAGS_NAME);
+      const nameIndex = store.index('by_name');
+      let result = { ok: false, error: 'Tag not found.' };
+
+      const getReq = store.get(tagId);
+      getReq.onsuccess = (e) => {
+        const current = e.target.result;
+        if (!current) return;
+        if (current.name === newName) {
+          result = { ok: true, unchanged: true };
+          return;
+        }
+        const conflictReq = nameIndex.get(newName);
+        conflictReq.onsuccess = (ce) => {
+          const conflict = ce.target.result;
+          if (conflict && conflict.id !== tagId) {
+            result = { ok: false, error: `Tag "${newName}" already exists.` };
+            return;
+          }
+          store.put({ id: tagId, name: newName });
+          result = { ok: true, unchanged: false };
+        };
+      };
+
+      transaction.oncomplete = () => resolve(result);
+      transaction.onerror = (e) => reject(e.target.error);
+    });
+
+    if (!outcome.ok) {
+      showTagManagerError(outcome.error);
+      return false;
+    }
+
+    tagManagerEditingId = null;
+    clearTagManagerError();
+    if (!outcome.unchanged) {
+      await populateTagFilter();
+    }
+    await renderTagManagerList();
+    return true;
+  } catch (err) {
+    console.error('Failed to rename tag:', err);
+    showTagManagerError('Failed to rename tag.');
+    return false;
+  }
+}
+
+async function deleteTag(tagId, tagName, bookCount) {
+  if (bookCount > 0) {
+    const bookWord = bookCount === 1 ? 'book' : 'books';
+    if (!confirm(`Delete tag "${tagName}"? It will be removed from ${bookCount} ${bookWord}.`)) {
+      return;
+    }
+  }
+
+  const hadCheckedFilter = Boolean(
+    document.querySelector('#tag-filter-options input[name="tag"]:checked')
+  );
+
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction([STORE_TAGS_NAME, STORE_BOOK_TAGS_NAME], 'readwrite');
+      transaction.objectStore(STORE_TAGS_NAME).delete(tagId);
+      const tagIndex = transaction.objectStore(STORE_BOOK_TAGS_NAME).index('by_tagId');
+      tagIndex.openCursor(IDBKeyRange.only(tagId)).onsuccess = (e) => {
+        const cursor = e.target.result;
+        if (cursor) {
+          cursor.delete();
+          cursor.continue();
+        }
+      };
+      transaction.oncomplete = resolve;
+      transaction.onerror = (e) => reject(e.target.error);
+    });
+
+    let wasFilteredByDeletedTag = false;
+    const savedTagsJson = localStorage.getItem('ler-filter-tags');
+    if (savedTagsJson) {
+      try {
+        const parsed = JSON.parse(savedTagsJson);
+        if (Array.isArray(parsed)) {
+          const filtered = parsed.filter(item => {
+            if (item === UNTAGGED_TAG_FILTER) return true;
+            if (parseInt(item, 10) === tagId) {
+              wasFilteredByDeletedTag = true;
+              return false;
+            }
+            return true;
+          });
+          if (wasFilteredByDeletedTag) {
+            localStorage.setItem('ler-filter-tags', JSON.stringify(filtered));
+          }
+        }
+      } catch (e) {
+        console.warn('Could not update saved tag filters:', e);
+      }
+    }
+
+    if (tagManagerEditingId === tagId) {
+      tagManagerEditingId = null;
+    }
+    clearTagManagerError();
+    await populateTagFilter();
+    await renderTagManagerList();
+
+    if (hadCheckedFilter || wasFilteredByDeletedTag) {
+      displayBooks();
+    }
+  } catch (err) {
+    console.error('Failed to delete tag:', err);
+    showTagManagerError('Failed to delete tag.');
+  }
 }
 
 async function downloadBook(bookId) {
