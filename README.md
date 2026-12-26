@@ -24,18 +24,27 @@ the browser's IndexedDB.
       pages' dimensions to scale the content to fit the screen
       perfectly, minimizing wasted space. This calculation is re-run
       automatically whenever the window is resized.
-    *   **Manual Spread Control**: A "Split/Rejoin" button (and the `s`
-      keyboard shortcut) allows you to manually override the automatic
-      layout, forcing a two-page spread to display as single pages or
-      rejoining pages you previously split.
+    *   **Manual Spread Control**: A compact pictogram pill (and the `s`
+      keyboard shortcut) lets you manually override automatic spread
+      layout in landscape view. On pairable portrait pages, it cycles
+      through four states: paired spread, solo centered, solo aligned
+      to the latter half (virtual blank before), and solo aligned to
+      the earlier half (virtual blank after). On inherently solo
+      portrait pages (such as the cover, the last page, or a page
+      before a wide double-page scan), it cycles through center,
+      latter, and earlier. Wide scans and portrait viewports stay
+      centered automatically.
     *   **Intelligent Title Display**: The reader displays the book's
       title from its internal `ComicInfo.xml` file. If no title is
       found, it intelligently falls back to using the book's original
       filename (with the file extension removed).
-*   **ComicInfo.xml Parsing**: For CBZ files, the application will parse
-    an embedded `ComicInfo.xml` file to automatically set the correct
-    reading direction (Left-to-Right or Right-to-Left) and to respect
-    the creator's intended two-page spreads.
+*   **ComicInfo.xml & `ler-metadata.json` Support**: For CBZ files, the
+    application parses an embedded `ComicInfo.xml` file to set the
+    reading direction (Left-to-Right or Right-to-Left), seed solo/wide
+    spread pages (`DoublePage="true"`), and populate the `☰` Table of
+    Contents drawer from `<Page Bookmark="..."/>` entries. Optional
+    `ler-metadata.json` entries preserve solo half-spread alignments
+    and compatible content hashes across devices.
 
 *   **Offline-First PWA**: Can be installed to the home screen and used
     entirely without a network connection after the initial visit.
@@ -78,13 +87,27 @@ the browser's IndexedDB.
     *   **Book Actions**: A hamburger menu on each tile allows you to:
         *   **Delete** the book from your library.
         *   **Download** the book file (EPUB or CBZ) to your device.
+        *   **Update ComicInfo**: For CBZ files, updates (or creates)
+          `ComicInfo.xml` and `ler-metadata.json` in place with your
+          saved reading direction, manual spread splits and solo
+          alignments, ToC-marked bookmarks (graduating them into
+          `ComicInfo.xml` while leaving personal bookmarks untouched),
+          and removed ToC entries. Previous content hashes are recorded
+          in `compatibleHashes` so progress sync remains compatible
+          with earlier copies of the file on other devices.
         *   **Export as EPub**: For CBZ files, this option converts the
           comic into a standards-compliant, pre-paginated EPUB 3 file.
           The conversion respects the user's saved settings for page
-          progression direction (LTR/RTL) and any manual spread
-          splits.
+          progression direction (LTR/RTL), manual spread splits and
+          solo alignments (`page-spread-center`/`left`/`right`), and
+          Table of Contents entries from `ComicInfo.xml` and ToC-marked
+          bookmarks.
         *   **Reset the state** manually to Unread, Reading, or
           Finished.
+    *   **Progress Export / Import**: Export and import reading
+      progress and per-book metadata across devices as JSON, matching
+      books by SHA-256 content hash as well as `compatibleHashes` when
+      a CBZ's metadata has been updated.
     *   **Local Storage**: Book files and user metadata are stored
       persistently in the browser's IndexedDB.
 *   **Reader View**:
@@ -104,25 +127,44 @@ the browser's IndexedDB.
           the reader toolbar also provides per-book overrides for page
           direction (Auto/LTR/RTL), writing mode (Auto/Horizontal/Vertical),
           and alignment reset (start) for poorly formatted EPUBs (not
-          copied to other books).
+          copied to other books), plus a device-local **Columns / tiers**
+          selector (`Auto`/`Single`/`Double`) for reflowable layouts.
         *   **For Comics**: The user's preferred reading direction and
-          any manual spread overrides ("splits") are saved for each
-          comic individually.
+          any manual spread splits and solo alignments are saved for
+          each comic individually.
     *   **Dark Mode**: A simple toggle, available in both the EPUB and
       CBZ reader views, allows switching the entire application to a
       dark theme for comfortable night reading. The setting is saved
       globally.
     *   **EPUB Rendering**: Opens and displays EPUB files using the
       `foliate-js` library.
-    *   **Table of Contents (TOC) & Bookmarking**: Create, delete, and
-      navigate to bookmarks in both EPUB (with text snippets) and CBZ
-      (with page labels and live page thumbnails) views. A clickable
-      dog-ear icon at the bottom outer corner of each visible page
-      (bottom-left on the left page and bottom-right on the right page
-      in spreads) indicates bookmarked pages and toggles them directly,
-      and clickable markers appear beneath the progress slider when the
-      reader controls are shown. For EPUBs, a unified overlay lets you switch between TOC and
-      Bookmarks without closing the drawer.
+    *   **Table of Contents (TOC) & Bookmarking**: Create, rename
+      inline (`✎`), delete, and navigate to bookmarks in both EPUB
+      (with text snippets) and CBZ (with page labels and live page
+      thumbnails, including hover/long-press previews) views. For CBZ
+      files, individual bookmarks can be toggled as draft **ToC**
+      entries so they appear alongside `ComicInfo.xml` chapters in the
+      `☰` Table of Contents drawer (which also offers an `Edit` mode to
+      remove or restore baked ToC entries before running **Update
+      ComicInfo**). A clickable dog-ear icon at the bottom outer corner
+      of each visible page (matching the displayed side on spreads and
+      aligned solo pages) indicates bookmarked pages and toggles them
+      directly. When the reader controls are shown, clickable red `▲`
+      bookmark markers appear below the progress slider, while subtle
+      width-adaptive ToC ticks (`|`) and jump history markers (`▼`/`▽`)
+      appear above it. A unified overlay lets you switch between TOC
+      and Bookmarks without closing the drawer.
+    *   **Jump Back / Forward History**: Session-only browser-style `↩`
+      and `↪` toolbar buttons (and `Alt+←` / `Alt+→`) let you step back
+      and forward after non-sequential jumps (TOC, bookmarks, internal
+      EPUB links, or progress-slider scrubs), with clickable markers
+      (`▼` back, `▽` forward) above the progress slider.
+    *   **End-of-Book Adjacent Books Overlay**: Turning past the final
+      page of a CBZ or EPUB marks it `Finished` and opens a modal
+      showing the book in context among adjacent titles sorted
+      naturally (ignoring active bookshelf filters), complete with
+      cover thumbnails and state badges, so you can jump straight into
+      the next volume in a series.
     *   **Immersive Reader Interface**:
         *   **Auto-Hiding Controls**: To minimize distractions, the top
           control bar and the side page-turn buttons automatically fade
@@ -154,6 +196,8 @@ the browser's IndexedDB.
     *   **Keyboard Navigation**:
         *   **For All Views**:
             *   `ArrowLeft` / `ArrowRight`: Navigate between pages.
+            *   `Alt+←` / `Alt+→`: Jump back / forward through recent
+              jump history.
             *   `?`: Show or hide the keyboard shortcuts help screen.
         *   **For EPUB Reader**:
             *   `ArrowUp` / `+` / `=`: Increase the font size.
@@ -166,20 +210,22 @@ the browser's IndexedDB.
             *   `B`: Remove **b**ookmark(s) on the current screen.
         *   **For Comic Reader**:
             *   `d`: Toggle reading **d**irection (LTR/RTL).
-            *   `s`: **S**plit a two-page spread into single pages, or
-              rejoin a previously split page.
+            *   `s`: Cycle **s**pread layout (paired / solo center /
+              left / right).
             *   `m`: Toggle Bookmarks overlay.
-            *   `b`: Add **b**ookmark at current page.
+            *   `b`: Add **b**ookmark at current page (latter page in a
+              spread).
             *   `B`: Remove **b**ookmark(s) on the current screen.
     *   **Interactive Content**: The main content area of the book is
       fully interactive, allowing you to click on hyperlinks within
       the EPUB text (e.g., in a table of contents page).
     *   **Touch & Mouse Navigation**:
-        *   Click or tap the thumb-sized `‹` and `›` buttons on the left
-          and right edges of the screen to turn pages without opening
-          the top control bar.
-        *   On touch devices, swipe horizontally to turn pages matching
-          the book's reading direction (right-to-left to advance in LTR
+        *   Click or tap the viewport-scaled `‹` and `›` buttons on the
+          left and right edges of the screen to turn pages without
+          opening the top control bar.
+        *   On touch devices, swipe horizontally with live finger-drag
+          feedback and slide-in transitions to turn pages matching the
+          book's reading direction (right-to-left to advance in LTR
           books; left-to-right to advance in RTL books).
         *   Move the mouse, click on the book's main content area with a
           mouse, or tap near the top edge (top 1/5) of the screen on
@@ -216,33 +262,17 @@ the browser's IndexedDB.
 9.  **Adjust TTS**: Use the controls in the TTS pill to adjust speech
     rate and pitch.
 10. **Adjust Display (Comic)**: Use the on-screen pill controls to
-    toggle reading direction (LTR/RTL) or to split/rejoin two-page
-    spreads. Use the `d` and `s` keys for the same actions.
-11. **Use TOC/Bookmarks**: Click the `☰` (Table of Contents, EPUB) or
-    `🔖` (Bookmarks, EPUB and CBZ) buttons to access those features.
-12. **Close the Book**: Click the `X` button to return to the book
-    grid. Your position will be saved.
-
-## Planned and Missing Features
-
-This section details features that are part of the project's vision but
-are not yet implemented.
-
-### Potential Reader Improvements (Technical Debt)
-
-These are technical refinements to improve the robustness and
-performance of the reader, addressing limitations in the underlying
-libraries and APIs.
-
-#### EPUB Navigation
-(Completed: Performance, Accuracy, Stability, Robustness)
-
-#### Text-to-Speech (TTS)
-(Completed: Granular Control, Robustness, Ruby/Furigana MRU Cache)
-*   **Visual Feedback**: Add word or sentence-level highlighting as the
-    text is read.
-*   **Interactive Navigation**: Implement "Read from here" by clicking
-    or tapping on a specific paragraph.
+    toggle reading direction (LTR/RTL) or cycle spread layout (paired /
+    solo center / left / right). Use the `d` and `s` keys for the same
+    actions.
+11. **Use TOC/Bookmarks**: Click the `☰` (Table of Contents, EPUB and
+    CBZ with ToC entries) or `🔖` (Bookmarks, EPUB and CBZ) buttons to
+    access those features, and `↩` / `↪` (or `Alt+←` / `Alt+→`) to jump
+    back and forward after non-sequential jumps.
+12. **Close or Continue**: Turning past the last page opens an overlay
+    with adjacent titles so you can continue directly to the next book
+    or return to the library. Click the `X` button at any time to
+    return to the book grid; your position is saved automatically.
 
 ## Technology Stack
 
