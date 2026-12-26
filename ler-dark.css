@@ -462,3 +462,80 @@ body.dark-mode {
   border-color: #3d7a52;
   color: #9be7b4;
 }
+
+.dark-mode #duplicate-import-modal {
+  background-color: #1e1e1e;
+  color: #eee;
+  border-color: #444;
+}
+
+.dark-mode .duplicate-import-header,
+.dark-mode .duplicate-import-actions {
+  border-color: #333;
+}
+
+.dark-mode #duplicate-import-summary {
+  background-color: #171717;
+  color: #bbb;
+  border-bottom-color: #333;
+}
+
+.dark-mode #duplicate-import-close,
+.dark-mode .duplicate-import-actions button {
+  background-color: #2c2c2c;
+  border-color: #555;
+  color: #eee;
+}
+
+.dark-mode #duplicate-import-confirm {
+  background-color: #1a73e8;
+  border-color: #1a73e8;
+  color: #fff;
+}
+
+.dark-mode .duplicate-import-item.is-new {
+  background-color: #1b2820;
+  border-color: #345c40;
+}
+
+.dark-mode .duplicate-import-new-icon {
+  border-color: #81c995;
+  color: #81c995;
+}
+
+.dark-mode .duplicate-import-item.is-duplicate {
+  background-color: #242424;
+  border-color: #666;
+}
+
+.dark-mode .duplicate-import-item.is-duplicate:hover {
+  background-color: #29384d;
+  border-color: #669df6;
+}
+
+.dark-mode .duplicate-import-item.is-duplicate.is-included {
+  background-color: #1e2d40;
+  border-color: #669df6;
+}
+
+.dark-mode .duplicate-import-badge.badge-new {
+  background-color: #183a24;
+  color: #81c995;
+  border-color: #3e7a52;
+}
+
+.dark-mode .duplicate-import-badge.badge-duplicate {
+  background-color: #1a1a1a;
+  color: #ccc;
+  border-color: #777;
+}
+
+.dark-mode .duplicate-import-item.is-duplicate.is-included .duplicate-import-badge.badge-duplicate {
+  background-color: #1b365d;
+  color: #8ab4f8;
+  border-color: #4a78c2;
+}
+
+.dark-mode .duplicate-import-detail {
+  color: #aaa;
+}

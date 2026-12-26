@@ -83,7 +83,7 @@
       <div style="display: inline; position: absolute;
                   font-size: 8pt;
                   right: 2px; top: 0; opacity: 0.3"
-           id="dateStamp">20261226.1223</div>
+           id="dateStamp">20261226.2324</div>
       </div>
     <div id="book-grid">
       <div id="infinite-scroll-trigger"></div>
@@ -312,6 +312,21 @@
       <div id="tag-manager-list"></div>
       <div class="tag-manager-actions">
         <button id="tag-manager-done" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="duplicate-import-overlay" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="duplicate-import-heading">
+    <div id="duplicate-import-modal">
+      <div class="duplicate-import-header">
+        <h2 id="duplicate-import-heading">Duplicate Books Found</h2>
+        <button id="duplicate-import-close" type="button" title="Cancel" aria-label="Cancel">X</button>
+      </div>
+      <div id="duplicate-import-summary"></div>
+      <div id="duplicate-import-list"></div>
+      <div class="duplicate-import-actions">
+        <button id="duplicate-import-cancel" type="button">Cancel</button>
+        <button id="duplicate-import-confirm" type="button">Confirm</button>
       </div>
     </div>
   </div>

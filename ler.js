@@ -1410,6 +1410,11 @@ window.addEventListener('load', async () => {
 
   window.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && !event.isComposing) {
+      if (elementStyle('duplicate-import-overlay').display !== 'none') {
+        event.preventDefault();
+        resolveDuplicateImportDialog(null);
+        return;
+      }
       if (elementStyle('tag-manager-overlay').display !== 'none') {
         event.preventDefault();
         if (tagManagerEditingId !== null) {
@@ -1433,7 +1438,8 @@ window.addEventListener('load', async () => {
     if (isSelectionModeActive ||
         elementStyle('reader-view').display !== 'none' ||
         elementStyle('tag-editor-overlay').display !== 'none' ||
-        elementStyle('tag-manager-overlay').display !== 'none') {
+        elementStyle('tag-manager-overlay').display !== 'none' ||
+        elementStyle('duplicate-import-overlay').display !== 'none') {
       return;
     }
     const targetTag = event.target && event.target.tagName;
@@ -1560,6 +1566,19 @@ window.addEventListener('load', async () => {
       e.preventDefault();
       createTagFromManager();
     }
+  });
+
+  // Duplicate Import Confirmation Modal buttons
+  addCallback('duplicate-import-close', 'click', () => resolveDuplicateImportDialog(null));
+  addCallback('duplicate-import-cancel', 'click', () => resolveDuplicateImportDialog(null));
+  addCallback('duplicate-import-overlay', 'click', (e) => {
+    if (e.target === e.currentTarget) {
+      resolveDuplicateImportDialog(null);
+    }
+  });
+  addCallback('duplicate-import-confirm', 'click', () => {
+    const selected = duplicateImportEntries.filter(entry => !entry.duplicateKind || entry.includeDuplicate);
+    resolveDuplicateImportDialog(selected);
   });
   setupScrollObserver();
 });
@@ -4884,11 +4903,287 @@ async function handleKeyPress(event) {
   }
 }
 
+let isFileImportActive = false;
+let duplicateImportResolver = null;
+let duplicateImportEntries = [];
+
+function normalizeHashKey(hash) {
+  return typeof hash === 'string' ? hash.toLowerCase() : '';
+}
+
+function getBookRecordById(bookId) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([STORE_BOOKS_NAME], 'readonly');
+    const req = tx.objectStore(STORE_BOOKS_NAME).get(bookId);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = (e) => reject(e.target.error);
+  });
+}
+
+async function buildLibraryHashIndex() {
+  const allMetadata = await new Promise((resolve, reject) => {
+    const tx = db.transaction([STORE_METADATA_NAME], 'readonly');
+    const req = tx.objectStore(STORE_METADATA_NAME).getAll();
+    req.onsuccess = () => resolve(req.result || []);
+    req.onerror = (e) => reject(e.target.error);
+  });
+
+  // Ensure any legacy library books without a contentHash are hashed on demand
+  for (const meta of allMetadata) {
+    if (meta.contentHash) continue;
+    try {
+      const book = await getBookRecordById(meta.bookId);
+      if (!book || !book.data) continue;
+      const contentHash = await calculateSha256Hash(book.data);
+      meta.contentHash = contentHash;
+      if (!meta.name && book.name) meta.name = book.name;
+      if (!meta.type && book.type) meta.type = book.type;
+      if (book.type === 'cbz') {
+        try {
+          const zip = await JSZip.loadAsync(book.data);
+          const lerMeta = await parseLerCbzMetadata(zip);
+          const mergedCompat = mergeCompatibleHashes(contentHash, meta.compatibleHashes, lerMeta.compatibleHashes);
+          if (mergedCompat.length > 0) {
+            meta.compatibleHashes = mergedCompat;
+          }
+        } catch (zipErr) {
+          console.warn(`Could not inspect ler-metadata.json for book ${meta.bookId}:`, zipErr);
+        }
+      }
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction([STORE_METADATA_NAME], 'readwrite');
+        tx.objectStore(STORE_METADATA_NAME).put(meta);
+        tx.oncomplete = () => resolve();
+        tx.onerror = (e) => reject(e.target.error);
+      });
+    } catch (err) {
+      console.error(`Error hashing existing book ${meta.bookId} during duplicate check:`, err);
+    }
+  }
+
+  const libraryHashMap = new Map();
+  // Register compatibleHashes first so primary contentHash always takes precedence
+  for (const meta of allMetadata) {
+    if (Array.isArray(meta.compatibleHashes)) {
+      for (const h of meta.compatibleHashes) {
+        if (!isValidContentHash(h)) continue;
+        const key = normalizeHashKey(h);
+        if (!libraryHashMap.has(key)) {
+          libraryHashMap.set(key, { meta, matchSource: 'compatible' });
+        }
+      }
+    }
+  }
+  for (const meta of allMetadata) {
+    if (isValidContentHash(meta.contentHash)) {
+      libraryHashMap.set(normalizeHashKey(meta.contentHash), { meta, matchSource: 'primary' });
+    }
+  }
+  return libraryHashMap;
+}
+
+function updateDuplicateImportConfirmButton() {
+  const confirmBtn = document.getElementById('duplicate-import-confirm');
+  if (!confirmBtn) return;
+  const totalToAdd = duplicateImportEntries.reduce(
+    (sum, entry) => sum + (!entry.duplicateKind || entry.includeDuplicate ? 1 : 0),
+    0
+  );
+  if (totalToAdd === 0) {
+    confirmBtn.textContent = 'Skip All';
+  } else if (totalToAdd === 1) {
+    confirmBtn.textContent = 'Add 1 Book';
+  } else {
+    confirmBtn.textContent = `Add ${totalToAdd} Books`;
+  }
+}
+
+function resolveDuplicateImportDialog(result) {
+  const overlay = document.getElementById('duplicate-import-overlay');
+  if (overlay) {
+    overlay.style.display = 'none';
+  }
+  const resolver = duplicateImportResolver;
+  duplicateImportResolver = null;
+  duplicateImportEntries = [];
+  if (resolver) {
+    resolver(result);
+  }
+}
+
+function formatDuplicateDetail(entry) {
+  if (entry.duplicateKind === 'exact-library' || entry.duplicateKind === 'compatible-library') {
+    const rawState = (entry.matchedMeta && entry.matchedMeta.state) || 'unread';
+    const stateLabel = rawState.charAt(0).toUpperCase() + rawState.slice(1);
+    const matchedName = entry.matchedName || '';
+    const isDifferentName = Boolean(matchedName) && matchedName !== entry.name;
+    if (entry.duplicateKind === 'exact-library') {
+      return isDifferentName
+        ? `Already in library as "${matchedName}" (${stateLabel})`
+        : `Already in library (${stateLabel})`;
+    }
+    return isDifferentName
+      ? `Matches "${matchedName}" in library (different metadata, ${stateLabel})`
+      : `Already in library (different metadata, ${stateLabel})`;
+  }
+  const otherName = entry.matchedEntry ? entry.matchedEntry.name : '';
+  if (entry.duplicateKind === 'exact-batch') {
+    return `Same content as "${otherName}" in this selection`;
+  }
+  return `Matches "${otherName}" in this selection (different metadata)`;
+}
+
+function openDuplicateImportDialog(entries) {
+  return new Promise((resolve) => {
+    const overlay = document.getElementById('duplicate-import-overlay');
+    const heading = document.getElementById('duplicate-import-heading');
+    const summary = document.getElementById('duplicate-import-summary');
+    const list = document.getElementById('duplicate-import-list');
+    if (!overlay || !list) {
+      resolve(entries.filter(entry => !entry.duplicateKind));
+      return;
+    }
+
+    duplicateImportEntries = entries;
+    duplicateImportResolver = resolve;
+
+    const dupEntries = entries.filter(e => e.duplicateKind);
+    const newEntries = entries.filter(e => !e.duplicateKind);
+
+    if (heading) {
+      heading.textContent = dupEntries.length === 1
+        ? 'Duplicate Book Found'
+        : 'Duplicate Books Found';
+    }
+
+    if (summary) {
+      const dupNoun = dupEntries.length === 1 ? 'duplicate' : 'duplicates';
+      if (newEntries.length > 0) {
+        const newNoun = newEntries.length === 1 ? 'new book' : 'new books';
+        summary.textContent =
+          `${newEntries.length} ${newNoun} will be added. ` +
+          `${dupEntries.length} ${dupNoun} skipped by default — check any duplicate below to add it anyway.`;
+      } else if (dupEntries.length === 1) {
+        summary.textContent =
+          'This book is already in your library and skipped by default. Check it below to add another copy.';
+      } else {
+        summary.textContent =
+          `All ${dupEntries.length} selected books are already in your library and skipped by default. Check any book below to add a copy anyway.`;
+      }
+    }
+
+    list.innerHTML = '';
+    // List duplicates first (preserving relative order) so checkboxes are immediately visible
+    const displayOrder = [...dupEntries, ...newEntries];
+
+    displayOrder.forEach((entry) => {
+      if (entry.duplicateKind) {
+        const row = document.createElement('label');
+        row.className = 'duplicate-import-item is-duplicate';
+
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.className = 'duplicate-import-checkbox';
+        checkbox.checked = Boolean(entry.includeDuplicate);
+        checkbox.addEventListener('change', () => {
+          entry.includeDuplicate = checkbox.checked;
+          row.classList.toggle('is-included', checkbox.checked);
+          updateDuplicateImportConfirmButton();
+        });
+        row.appendChild(checkbox);
+
+        const metaDiv = document.createElement('div');
+        metaDiv.className = 'duplicate-import-meta';
+
+        const titleRow = document.createElement('div');
+        titleRow.className = 'duplicate-import-title-row';
+
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'duplicate-import-name';
+        nameSpan.textContent = entry.name;
+        titleRow.appendChild(nameSpan);
+
+        const badge = document.createElement('span');
+        badge.className = 'duplicate-import-badge badge-duplicate';
+        badge.textContent = (entry.duplicateKind === 'exact-library' || entry.duplicateKind === 'exact-batch')
+          ? 'Duplicate'
+          : 'Same book';
+        titleRow.appendChild(badge);
+
+        metaDiv.appendChild(titleRow);
+
+        const detailDiv = document.createElement('div');
+        detailDiv.className = 'duplicate-import-detail';
+        detailDiv.textContent = formatDuplicateDetail(entry);
+        metaDiv.appendChild(detailDiv);
+
+        row.appendChild(metaDiv);
+        list.appendChild(row);
+      } else {
+        const row = document.createElement('div');
+        row.className = 'duplicate-import-item is-new';
+
+        const icon = document.createElement('span');
+        icon.className = 'duplicate-import-new-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.textContent = '+';
+        row.appendChild(icon);
+
+        const metaDiv = document.createElement('div');
+        metaDiv.className = 'duplicate-import-meta';
+
+        const titleRow = document.createElement('div');
+        titleRow.className = 'duplicate-import-title-row';
+
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'duplicate-import-name';
+        nameSpan.textContent = entry.name;
+        titleRow.appendChild(nameSpan);
+
+        const badge = document.createElement('span');
+        badge.className = 'duplicate-import-badge badge-new';
+        badge.textContent = 'New';
+        titleRow.appendChild(badge);
+
+        metaDiv.appendChild(titleRow);
+        row.appendChild(metaDiv);
+        list.appendChild(row);
+      }
+    });
+
+    updateDuplicateImportConfirmButton();
+    overlay.style.display = 'flex';
+  });
+}
+
 async function handleFileOpen() {
   if (!window.showOpenFilePicker) {
     alert('File System Access API is not supported in this browser.');
     return;
   }
+  if (isFileImportActive) {
+    return;
+  }
+
+  isFileImportActive = true;
+  let toast = null;
+  let toastAutoRemoveScheduled = false;
+  const setToast = (message) => {
+    if (!toast) {
+      const existing = document.getElementById('toast-notification');
+      if (existing) existing.remove();
+      toast = document.createElement('div');
+      toast.id = 'toast-notification';
+      document.body.appendChild(toast);
+    }
+    toast.textContent = message;
+  };
+  const clearToast = () => {
+    if (toast && toast.parentNode) {
+      toast.parentNode.removeChild(toast);
+    }
+    toast = null;
+  };
 
   try {
     const fileHandles = await window.showOpenFilePicker({
@@ -4903,25 +5198,204 @@ async function handleFileOpen() {
       }]
     });
 
-    const promises = fileHandles.map(async (fileHandle) => {
+    const supportedFiles = [];
+    for (const fileHandle of fileHandles) {
       const file = await fileHandle.getFile();
-      if (file.name.endsWith('.epub')) {
-        return storeBook(file);
-      } else if (file.name.endsWith('.cbz')) {
-        return storeComicBook(file);
+      const lowerName = file.name.toLowerCase();
+      if (lowerName.endsWith('.epub')) {
+        supportedFiles.push({ file, type: 'epub' });
+      } else if (lowerName.endsWith('.cbz')) {
+        supportedFiles.push({ file, type: 'cbz' });
       } else {
         console.warn(`Unsupported file type: ${file.name}`);
       }
-    });
+    }
 
-    await Promise.all(promises);
-    displayBooks();
+    if (supportedFiles.length === 0) {
+      return;
+    }
+
+    setToast(supportedFiles.length === 1
+      ? 'Checking file...'
+      : `Checking ${supportedFiles.length} files...`);
+
+    const libraryHashMap = await buildLibraryHashIndex();
+    const batchHashMap = new Map();
+    const inspectedEntries = [];
+
+    for (let i = 0; i < supportedFiles.length; i++) {
+      const { file, type } = supportedFiles[i];
+      if (supportedFiles.length > 1) {
+        setToast(`Checking file ${i + 1} of ${supportedFiles.length}...`);
+      }
+
+      const data = await file.arrayBuffer();
+      const contentHash = await calculateSha256Hash(data);
+      let compatibleHashes = [];
+      if (type === 'cbz') {
+        try {
+          const zip = await JSZip.loadAsync(data);
+          const lerMeta = await parseLerCbzMetadata(zip);
+          compatibleHashes = mergeCompatibleHashes(contentHash, lerMeta.compatibleHashes);
+        } catch (zipErr) {
+          console.warn(`Could not inspect CBZ metadata for ${file.name}:`, zipErr);
+        }
+      }
+
+      let duplicateKind = null;
+      let matchedMeta = null;
+      let matchedName = '';
+      let matchedEntry = null;
+
+      const primaryKey = normalizeHashKey(contentHash);
+      const primaryLibHit = libraryHashMap.get(primaryKey);
+      if (primaryLibHit) {
+        duplicateKind = primaryLibHit.matchSource === 'primary' ? 'exact-library' : 'compatible-library';
+        matchedMeta = primaryLibHit.meta;
+      } else {
+        for (const h of compatibleHashes) {
+          const compatLibHit = libraryHashMap.get(normalizeHashKey(h));
+          if (compatLibHit) {
+            duplicateKind = 'compatible-library';
+            matchedMeta = compatLibHit.meta;
+            break;
+          }
+        }
+      }
+
+      if (matchedMeta) {
+        matchedName = matchedMeta.name || '';
+        if (!matchedName && matchedMeta.bookId != null) {
+          try {
+            const book = await getBookRecordById(matchedMeta.bookId);
+            if (book && book.name) matchedName = book.name;
+          } catch (err) {
+            console.warn(`Could not read matched book name for ${matchedMeta.bookId}:`, err);
+          }
+        }
+      } else {
+        const primaryBatchHit = batchHashMap.get(primaryKey);
+        if (primaryBatchHit) {
+          duplicateKind = primaryBatchHit.matchSource === 'primary' ? 'exact-batch' : 'compatible-batch';
+          matchedEntry = primaryBatchHit.entry;
+        } else {
+          for (const h of compatibleHashes) {
+            const compatBatchHit = batchHashMap.get(normalizeHashKey(h));
+            if (compatBatchHit) {
+              duplicateKind = 'compatible-batch';
+              matchedEntry = compatBatchHit.entry;
+              break;
+            }
+          }
+        }
+      }
+
+      const entry = {
+        file,
+        name: file.name,
+        type,
+        contentHash,
+        compatibleHashes,
+        duplicateKind,
+        matchedMeta,
+        matchedName,
+        matchedEntry,
+        includeDuplicate: false
+      };
+      inspectedEntries.push(entry);
+
+      if (!duplicateKind) {
+        for (const h of compatibleHashes) {
+          const key = normalizeHashKey(h);
+          if (!batchHashMap.has(key)) {
+            batchHashMap.set(key, { entry, matchSource: 'compatible' });
+          }
+        }
+        batchHashMap.set(primaryKey, { entry, matchSource: 'primary' });
+      }
+    }
+
+    clearToast();
+
+    const duplicateCount = inspectedEntries.filter(e => e.duplicateKind).length;
+    let entriesToStore = inspectedEntries;
+
+    if (duplicateCount > 0) {
+      const confirmed = await openDuplicateImportDialog(inspectedEntries);
+      if (!confirmed) {
+        return;
+      }
+      entriesToStore = confirmed;
+    }
+
+    const skippedCount = inspectedEntries.length - entriesToStore.length;
+    let addedCount = 0;
+    let failedCount = 0;
+
+    if (entriesToStore.length > 0) {
+      setToast(entriesToStore.length === 1
+        ? 'Adding book...'
+        : `Adding 1 of ${entriesToStore.length} books...`);
+
+      for (let i = 0; i < entriesToStore.length; i++) {
+        const entry = entriesToStore[i];
+        if (entriesToStore.length > 1) {
+          setToast(`Adding ${i + 1} of ${entriesToStore.length} books...`);
+        }
+        try {
+          if (entry.type === 'epub') {
+            await storeBook(entry.file, { contentHash: entry.contentHash });
+          } else {
+            await storeComicBook(entry.file, {
+              contentHash: entry.contentHash,
+              compatibleHashes: entry.compatibleHashes
+            });
+          }
+          addedCount++;
+        } catch (err) {
+          failedCount++;
+          console.error(`Error storing book ${entry.name}:`, err);
+        }
+      }
+
+      if (addedCount > 0) {
+        await displayBooks();
+      }
+    }
+
+    if (skippedCount > 0 || failedCount > 0) {
+      const parts = [];
+      if (addedCount > 0) {
+        parts.push(`Added ${addedCount} ${addedCount === 1 ? 'book' : 'books'}`);
+      }
+      if (skippedCount > 0) {
+        parts.push(`${addedCount > 0 ? '' : 'Skipped '}${skippedCount} ${skippedCount === 1 ? 'duplicate' : 'duplicates'}${addedCount > 0 ? ' skipped' : ''}`);
+      }
+      if (failedCount > 0) {
+        parts.push(`${failedCount} failed`);
+      }
+      setToast(`${parts.join('; ')}.`);
+      const finalToast = toast;
+      toastAutoRemoveScheduled = true;
+      setTimeout(() => {
+        if (finalToast && finalToast.parentNode) {
+          finalToast.parentNode.removeChild(finalToast);
+        }
+      }, 3000);
+    } else {
+      clearToast();
+    }
   } catch (err) {
     if (err.name === 'AbortError') {
       // User cancelled the file picker
       return;
     }
     console.error('Error opening files:', err);
+  } finally {
+    if (!toastAutoRemoveScheduled) {
+      clearToast();
+    }
+    isFileImportActive = false;
   }
 }
 
@@ -5014,7 +5488,7 @@ async function extractEpubCoverBlob(data, name) {
   }
 }
 
-function storeBook(file) {
+function storeBook(file, precomputed = null) {
   return new Promise(async (resolve, reject) => {
     try {
       const name = file.name;
@@ -5022,7 +5496,7 @@ function storeBook(file) {
       const coverImage = await extractEpubCoverBlob(data, name);
 
       const book = { name, data, type: 'epub' };
-      const contentHash = await calculateSha256Hash(data);
+      const contentHash = (precomputed && precomputed.contentHash) || await calculateSha256Hash(data);
 
       const transaction =
             db.transaction([STORE_BOOKS_NAME, STORE_METADATA_NAME, STORE_COVERS_NAME], 'readwrite');
@@ -5056,7 +5530,7 @@ function storeBook(file) {
   });
 }
 
-async function storeComicBook(file) {
+async function storeComicBook(file, precomputed = null) {
   return new Promise(async (resolve, reject) => {
     try {
       const name = file.name;
@@ -5074,9 +5548,10 @@ async function storeComicBook(file) {
       }
 
       const book = { name, data, type: 'cbz' };
-      const contentHash = await calculateSha256Hash(book.data);
-      const lerMeta = await parseLerCbzMetadata(zip);
-      const compatibleHashes = mergeCompatibleHashes(contentHash, lerMeta.compatibleHashes);
+      const contentHash = (precomputed && precomputed.contentHash) || await calculateSha256Hash(book.data);
+      const compatibleHashes = (precomputed && Array.isArray(precomputed.compatibleHashes))
+        ? precomputed.compatibleHashes
+        : mergeCompatibleHashes(contentHash, (await parseLerCbzMetadata(zip)).compatibleHashes);
 
       const transaction =
             db.transaction([STORE_BOOKS_NAME, STORE_METADATA_NAME, STORE_COVERS_NAME], 'readwrite');

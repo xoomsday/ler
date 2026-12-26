@@ -53,7 +53,11 @@ the browser's IndexedDB.
       each showing a cover thumbnail, title, and progress bar.
     *   **Upload Books**: Add EPUB or CBZ files from your local device
       with the `+` button. Multiple files can be selected and uploaded
-      at once.
+      at once. Selected files are checked against your existing library
+      (by SHA-256 content hash and CBZ `compatibleHashes`, as well as
+      duplicates within the same selection); when duplicates are found,
+      a confirmation modal lists every picked file and skips duplicates
+      by default unless you explicitly check them to add copies anyway.
     *   **Cover Thumbnails**: Automatically extracts and displays a
       resized thumbnail of the book's cover for quick identification.
     *   **Reading Progress**: A progress bar on each tile shows your
