@@ -167,10 +167,13 @@ the browser's IndexedDB.
       the next volume in a series.
     *   **Immersive Reader Interface**:
         *   **Auto-Hiding Controls**: To minimize distractions, the top
-          control bar and the side page-turn buttons automatically fade
-          out during reading. They reappear on mouse movement, mouse
-          click on the main content area, or a tap near the top edge
-          (top 1/5) of the screen on touch devices.
+          control bar hides immediately when turning pages (via edge
+          buttons, swipes, or arrow keys) and auto-fades on desktop
+          after your pointer leaves the bar (staying open while hovered
+          and reappearing when moving to the top 1/5 or clicking
+          content). On touch devices, tapping the top 1/5 keeps the
+          controls open with no timer until you tap the page or turn a
+          page.
         *   **Book Title Display**: The title of the current book is
           shown in the center of the top control bar.
         *   **Intuitive Display Controls**: Font size, line height, and
@@ -227,10 +230,10 @@ the browser's IndexedDB.
           feedback and slide-in transitions to turn pages matching the
           book's reading direction (right-to-left to advance in LTR
           books; left-to-right to advance in RTL books).
-        *   Move the mouse, click on the book's main content area with a
-          mouse, or tap near the top edge (top 1/5) of the screen on
-          touch devices (but not on a link) to show the navigation
-          controls.
+        *   Move the mouse into the top edge (top 1/5), click on the
+          book's main content area with a mouse, or tap near the top
+          edge (top 1/5) of the screen on touch devices (but not on a
+          link) to show the navigation controls.
     *   **Close Reader**: Return to the book management view.
 
 ## How to Use

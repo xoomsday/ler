@@ -110,9 +110,12 @@ function setupScrollObserver() {
 
 const TOP_CONTROL_TOUCH_RATIO = 0.2;
 const CONTROLS_TOUCH_GUARD_MS = 500;
+const CONTROLS_DESKTOP_HIDE_MS = 3000;
+const CONTROLS_MOUSE_LEAVE_HIDE_MS = 1500;
 let isTouchDevice = false;
 let lastTouchTime = 0;
 let touchStartPos = null;
+let isPointerInControls = false;
 let controlsAwaitingNewTouch = false;
 let controlsTouchGuardTimer = null;
 
@@ -148,16 +151,20 @@ function isReaderMenuOpen() {
   return Boolean(tocOverlay && tocOverlay.style.display !== 'none') || isEpubLayoutMenuOpen();
 }
 
+function scheduleControlsAutoHide(delayMs = CONTROLS_DESKTOP_HIDE_MS) {
+  clearTimeout(controlsTimer);
+  if (isTouchDevice || isReaderMenuOpen() || isPointerInControls) {
+    return;
+  }
+  controlsTimer = setTimeout(hideControls, delayMs);
+}
+
 function showControls() {
   const readerView = document.getElementById('reader-view');
   const controls = document.getElementById('reader-controls');
   controls.classList.remove('controls-hidden');
   readerView.classList.add('controls-visible');
-
-  clearTimeout(controlsTimer);
-  if (!isReaderMenuOpen()) {
-    controlsTimer = setTimeout(hideControls, 3000);
-  }
+  scheduleControlsAutoHide();
 }
 
 function hideControls() {
@@ -166,6 +173,7 @@ function hideControls() {
   const tocOverlay = document.getElementById('toc-overlay');
   clearTimeout(controlsTimer);
   clearControlsTouchGuard();
+  isPointerInControls = false;
   controls.classList.add('controls-hidden');
   readerView.classList.remove('controls-visible');
   if (document.activeElement && controls.contains(document.activeElement)) {
@@ -191,9 +199,8 @@ function toggleControls() {
 
 function resetControlsTimerIfActive() {
   const readerView = document.getElementById('reader-view');
-  if (readerView.classList.contains('controls-visible') && !isReaderMenuOpen()) {
-    clearTimeout(controlsTimer);
-    controlsTimer = setTimeout(hideControls, 3000);
+  if (readerView.classList.contains('controls-visible')) {
+    scheduleControlsAutoHide();
   }
 }
 
@@ -201,6 +208,8 @@ function markTouchInteraction() {
   lastTouchTime = Date.now();
   if (!isTouchDevice) {
     isTouchDevice = true;
+    clearTimeout(controlsTimer);
+    isPointerInControls = false;
     const readerView = document.getElementById('reader-view');
     if (readerView) {
       readerView.classList.add('touch-friendly');
@@ -235,7 +244,16 @@ function handleMouseMove(event) {
       event.target.closest('#prev-page-area, #next-page-area')) {
     return;
   }
-  showControls();
+  let clientY = event.clientY;
+  const frameEl = event.view && event.view !== window ? event.view.frameElement : null;
+  if (frameEl) {
+    clientY += frameEl.getBoundingClientRect().top;
+  }
+  const readerView = document.getElementById('reader-view');
+  const screenHeight = (readerView && readerView.clientHeight) || window.innerHeight || 0;
+  if (clientY <= screenHeight * TOP_CONTROL_TOUCH_RATIO) {
+    showControls();
+  }
 }
 
 function addMouseHandler(element) {
@@ -462,6 +480,7 @@ function handleContentTouchMove(event) {
     }
     if (absDx > absDy * SWIPE_AXIS_RATIO) {
       touchDragState.locked = true;
+      hideControls();
       ++viewerAnimToken;
       viewer.style.transition = 'none';
     } else {
@@ -1216,6 +1235,7 @@ window.addEventListener('load', async () => {
 
   const handlePrevPageArea = (event) => {
     event.stopPropagation();
+    hideControls();
     if (currentBookDirection === 'rtl') {
       nextPage();
     } else {
@@ -1225,6 +1245,7 @@ window.addEventListener('load', async () => {
 
   const handleNextPageArea = (event) => {
     event.stopPropagation();
+    hideControls();
     if (currentBookDirection === 'rtl') {
       prevPage();
     } else {
@@ -1274,6 +1295,19 @@ window.addEventListener('load', async () => {
   viewer.addEventListener('click', handleContentMouseClick);
 
   const readerControls = document.getElementById('reader-controls');
+  readerControls.addEventListener('mouseenter', () => {
+    if (isTouchDevice) return;
+    isPointerInControls = true;
+    clearTimeout(controlsTimer);
+  });
+  readerControls.addEventListener('mouseleave', () => {
+    if (isTouchDevice) return;
+    isPointerInControls = false;
+    const readerView = document.getElementById('reader-view');
+    if (readerView && readerView.classList.contains('controls-visible')) {
+      scheduleControlsAutoHide(CONTROLS_MOUSE_LEAVE_HIDE_MS);
+    }
+  });
   readerControls.addEventListener('touchstart', clearControlsTouchGuard, { capture: true, passive: true });
   readerControls.addEventListener('pointerdown', clearControlsTouchGuard, true);
   const swallowGhostControlEvent = (event) => {
@@ -4525,6 +4559,7 @@ async function handleEpubKeyPress(event) {
   case ' ':
   case 'Backspace':
     event.preventDefault();
+    hideControls();
     if (should_move_to_next(event.key)) {
       nextEpubPage();
     } else {
@@ -4597,6 +4632,7 @@ async function handleCbzKeyPress(event) {
   case ' ':
   case 'Backspace':
     event.preventDefault();
+    hideControls();
     if (should_move_to_next(event.key)) {
       nextCbzPage();
     } else {
