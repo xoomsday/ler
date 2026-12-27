@@ -104,7 +104,6 @@ the browser's IndexedDB.
           and applying a new tag inline via `+ New tag...`).
     *   **Book Actions**: A hamburger menu on each tile allows you to:
         *   **Delete** the book from your library.
-        *   **Download** the book file (EPUB or CBZ) to your device.
         *   **Update ComicInfo**: For CBZ files (also shown as a save
           icon in the CBZ reader toolbar whenever there are unsaved
           direction, spread/alignment, or ToC edits), updates (or
@@ -115,6 +114,8 @@ the browser's IndexedDB.
           and removed ToC entries. Previous content hashes are recorded
           in `compatibleHashes` so progress sync remains compatible
           with earlier copies of the file on other devices.
+        *   **Export CBZ / Export EPub**: Save the book file from your
+          library back to your device.
         *   **Export as EPub**: For CBZ files, this option converts the
           comic into a standards-compliant, pre-paginated EPUB 3 file.
           The conversion respects the user's saved settings for page

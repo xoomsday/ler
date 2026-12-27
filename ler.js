@@ -7869,11 +7869,6 @@ function displayBooks(append = false) {
         deleteLink.textContent = 'Delete';
         menuContent.appendChild(deleteLink);
 
-        const downloadLink = document.createElement('a');
-        downloadLink.href = '#';
-        downloadLink.textContent = 'Download';
-        menuContent.appendChild(downloadLink);
-
         if (bookType === 'cbz') {
           const updateComicInfoLink = document.createElement('a');
           updateComicInfoLink.href = '#';
@@ -7885,7 +7880,14 @@ function displayBooks(append = false) {
             menuContent.classList.remove('show-menu');
           });
           menuContent.appendChild(updateComicInfoLink);
+        }
 
+        const downloadLink = document.createElement('a');
+        downloadLink.href = '#';
+        downloadLink.textContent = bookType === 'cbz' ? 'Export CBZ' : 'Export EPub';
+        menuContent.appendChild(downloadLink);
+
+        if (bookType === 'cbz') {
           const exportLink = document.createElement('a');
           exportLink.href = '#';
           exportLink.textContent = 'Export as EPub';
