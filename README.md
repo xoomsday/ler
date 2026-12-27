@@ -85,7 +85,10 @@ the browser's IndexedDB.
         *   Sort books by title (with version-aware sorting for series)
           or by the last time they were read.
     *   **Tagging System**:
-        *   Create, edit, and delete tags.
+        *   Create, rename, and delete tags directly from the
+          `Edit Tags...` modal (accessible from both the bookshelf `⋮`
+          menu and the bottom of the `Tag` filter dropdown), showing
+          each tag's book count.
         *   Assign multiple tags to a book.
         *   Filter the library by one or more tags, or select `Untagged`
           (alone or combined with tags) to include books without any tag.
@@ -97,7 +100,8 @@ the browser's IndexedDB.
         *   Bulk delete selected books.
         *   Bulk change the reading state (Unread, Reading, Finished)
           of selected books.
-        *   Bulk add/remove tags to selected books.
+        *   Bulk add/remove tags on selected books (including creating
+          and applying a new tag inline via `+ New tag...`).
     *   **Book Actions**: A hamburger menu on each tile allows you to:
         *   **Delete** the book from your library.
         *   **Download** the book file (EPUB or CBZ) to your device.
@@ -147,10 +151,11 @@ the browser's IndexedDB.
         *   **For Comics**: The user's preferred reading direction and
           any manual spread splits and solo alignments are saved for
           each comic individually.
-    *   **Dark Mode**: A simple toggle, available in both the EPUB and
-      CBZ reader views, allows switching the entire application to a
-      dark theme for comfortable night reading. The setting is saved
-      globally.
+    *   **Dark Mode & Fullscreen**: Toggle dark mode or fullscreen from
+      both the bookshelf `⋮` menu and the reader toolbar (available in
+      both EPUB and CBZ views). Dark mode is saved globally, and
+      fullscreen state persists when switching between the bookshelf and
+      reader.
     *   **EPUB Rendering**: Opens and displays EPUB files using the
       `foliate-js` library.
     *   **Table of Contents (TOC) & Bookmarking**: Create, rename
