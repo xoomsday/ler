@@ -220,6 +220,7 @@ the browser's IndexedDB.
               jump history.
             *   `d`: Toggle **d**ark mode.
             *   `.`: Show/hide reader controls.
+            *   `Esc`: Close open reader overlay or menu.
             *   `q` / `Q`: Close reader (return to library).
             *   `?`: Show or hide the keyboard shortcuts help screen.
         *   **For EPUB Reader**:

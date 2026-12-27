@@ -3128,6 +3128,18 @@ function updateTocOverlayPosition() {
   tocOverlay.style.height = `calc(100% - ${controlsHeight}px)`;
 }
 
+function closeTocOverlay() {
+  const tocOverlay = document.getElementById('toc-overlay');
+  if (!tocOverlay || tocOverlay.style.display === 'none') return false;
+  tocOverlay.style.display = 'none';
+  tocOverlay.dataset.content = '';
+  isEditingCbzToc = false;
+  hideBookmarkPreview();
+  revokeBookmarkThumbUrls();
+  showControls();
+  return true;
+}
+
 function toggleOverlay(type) {
   const readerView = document.getElementById('reader-view');
   const tocOverlay = document.getElementById('toc-overlay');
@@ -3137,11 +3149,7 @@ function toggleOverlay(type) {
 
   if (isVisible && currentContent === type) {
     // Hide the overlay and restart the auto-hide timer
-    tocOverlay.style.display = 'none';
-    tocOverlay.dataset.content = '';
-    isEditingCbzToc = false;
-    revokeBookmarkThumbUrls();
-    showControls();
+    closeTocOverlay();
   } else {
     // Show the overlay, and cancel any pending auto-hide
     clearTimeout(controlsTimer);
@@ -4040,6 +4048,7 @@ async function generateBookmarksList() {
         editRow.addEventListener('click', (e) => e.stopPropagation());
         input.addEventListener('keydown', (e) => {
           e.stopPropagation();
+          if (e.isComposing) return;
           if (e.key === 'Enter') {
             e.preventDefault();
             commit();
@@ -5066,6 +5075,7 @@ function generateHelpContent(bookType) {
       { key: 'B', description: 'Remove bookmark(s) on current screen' },
       { key: 'd', description: 'Toggle dark mode' },
       { key: '.', description: 'Show/hide reader controls' },
+      { key: 'Esc', description: 'Close open overlay or menu' },
       { key: 'q / Q', description: 'Close reader (back to library)' },
       { key: '?', description: 'Show/hide this help' }
     ];
@@ -5084,6 +5094,7 @@ function generateHelpContent(bookType) {
       { key: 'b', description: 'Add bookmark' },
       { key: 'B', description: 'Remove bookmark(s) on current screen' },
       { key: '.', description: 'Show/hide reader controls' },
+      { key: 'Esc', description: 'Close open overlay or menu' },
       { key: 'q / Q', description: 'Close reader (back to library)' },
       { key: '?', description: 'Show/hide this help' }
     ];
@@ -5102,7 +5113,7 @@ async function handleKeyPress(event) {
     return;
   }
   if (isEndOfBookOverlayOpen()) {
-    if (event.key === 'Escape' ||
+    if ((event.key === 'Escape' && !event.isComposing) ||
         ((event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Backspace') &&
          !should_move_to_next(event.key))) {
       event.preventDefault();
@@ -5113,6 +5124,27 @@ async function handleKeyPress(event) {
       event.stopPropagation();
     }
     return;
+  }
+  if (event.key === 'Escape' && !event.isComposing) {
+    const helpOverlay = document.getElementById('help-overlay');
+    if (helpOverlay && helpOverlay.style.display !== 'none') {
+      event.preventDefault();
+      event.stopPropagation();
+      helpOverlay.style.display = 'none';
+      return;
+    }
+    if (isEpubLayoutMenuOpen()) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeEpubLayoutMenu();
+      resetControlsTimerIfActive();
+      return;
+    }
+    if (closeTocOverlay()) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
   }
   if (event.target && event.target.closest &&
       event.target.closest('#epub-layout-options')) {
