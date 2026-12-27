@@ -48,6 +48,8 @@ let comicInfoTocEntries = [];
 let cbzTocBookmarkEntries = [];
 let removedCbzTocPages = new Set();
 let isEditingCbzToc = false;
+let bakedCbzComicInfoState = null;
+let cbzComicInfoCheckToken = 0;
 let synth = window.speechSynthesis;
 let currentUtterance = null;
 let isAutoReading = false;
@@ -2473,6 +2475,7 @@ async function closeReader({ returnToLibrary = true } = {}) {
   // Reset comic book specific things
   readerView.classList.remove('comic-mode');
   readerView.classList.remove('has-cbz-toc');
+  readerView.classList.remove('has-cbz-comicinfo-changes');
   readerView.removeAttribute('data-direction');
   comicBookPages = [];
   currentComicPage = 0;
@@ -2483,6 +2486,8 @@ async function closeReader({ returnToLibrary = true } = {}) {
   cbzTocBookmarkEntries = [];
   removedCbzTocPages = new Set();
   isEditingCbzToc = false;
+  bakedCbzComicInfoState = null;
+  cbzComicInfoCheckToken++;
 
   if (returnToLibrary) {
     displayBooks(); // Refresh the book list
@@ -3003,6 +3008,7 @@ async function toggleDirection() {
   updateProgressBookmarkMarkers();
   updateProgressTocMarkers();
   updateProgressJumpMarkers();
+  await updateCbzComicInfoButtonVisibility();
   await displayComicPage(currentComicPage);
 }
 
@@ -3095,6 +3101,8 @@ async function toggleSpread() {
   };
 
   await new Promise(resolve => transaction.oncomplete = resolve);
+
+  await updateCbzComicInfoButtonVisibility();
 
   // Re-render the current page to reflect the change
   await displayComicPage(currentComicPage);
@@ -3373,6 +3381,7 @@ async function refreshCbzTocState() {
 
   const hasToc = getEffectiveCbzTocEntries().length > 0 || removedCbzTocPages.size > 0;
   if (readerView) readerView.classList.toggle('has-cbz-toc', hasToc);
+  await updateCbzComicInfoButtonVisibility();
   updateTrcGroupVisibility();
   updateProgressTocMarkers();
 
@@ -6665,7 +6674,87 @@ function buildUpdatedComicInfoXml(existingXmlString, {
 
 let isUpdatingComicInfo = false;
 
-async function syncOpenCbzAfterComicInfoUpdate(bookId, mergedBookmarks) {
+async function updateCbzComicInfoButtonVisibility() {
+  const readerView = document.getElementById('reader-view');
+  const btn = document.getElementById('update-comicinfo-btn');
+  const token = ++cbzComicInfoCheckToken;
+
+  if (currentBookType !== 'cbz' || !currentBookId || !bakedCbzComicInfoState) {
+    if (readerView) readerView.classList.remove('has-cbz-comicinfo-changes');
+    updateTrcGroupVisibility();
+    return false;
+  }
+
+  const reasons = [];
+  if (cbzTocBookmarkEntries.length > 0) {
+    reasons.push(`${cbzTocBookmarkEntries.length} draft ToC`);
+  }
+  if (removedCbzTocPages.size > 0) {
+    reasons.push(`${removedCbzTocPages.size} removed ToC`);
+  }
+
+  const bakedDir = bakedCbzComicInfoState.direction || 'rtl';
+  if (currentBookDirection !== bakedDir) {
+    reasons.push('reading direction');
+  }
+
+  const curAlign = normalizeSoloPageAlignments(soloPageAlignments, comicBookPages.length);
+  const bakedAlign = bakedCbzComicInfoState.soloPageAlignments;
+  const curAlignKeys = Object.keys(curAlign);
+  const bakedAlignKeys = Object.keys(bakedAlign);
+  let spreadChanged = curAlignKeys.length !== bakedAlignKeys.length ||
+    curAlignKeys.some(k => curAlign[k] !== bakedAlign[k]);
+
+  if (!spreadChanged) {
+    const currentSoloSet = new Set(
+      soloPageExceptions.filter(n => Number.isInteger(n) && n >= 0 && n < comicBookPages.length)
+    );
+    const bakedSoloSet = bakedCbzComicInfoState.soloPages;
+    for (const p of currentSoloSet) {
+      if (!bakedSoloSet.has(p)) {
+        spreadChanged = true;
+        break;
+      }
+    }
+    if (!spreadChanged) {
+      const removedFromBaked = Array.from(bakedSoloSet).filter(p => !currentSoloSet.has(p));
+      for (const p of removedFromBaked) {
+        if (p < 0 || p >= comicBookPages.length) continue;
+        try {
+          const dims = await getImageDimensions(comicBookPages[p]);
+          if (token !== cbzComicInfoCheckToken) return false;
+          if (!isWideComicImage(dims)) {
+            spreadChanged = true;
+            break;
+          }
+        } catch (_) {
+          // Ignore unreadable page image
+        }
+      }
+    }
+  }
+  if (token !== cbzComicInfoCheckToken) return false;
+
+  if (spreadChanged) {
+    reasons.push('spread layout');
+  }
+
+  const hasChanges = reasons.length > 0;
+  if (readerView) {
+    readerView.classList.toggle('has-cbz-comicinfo-changes', hasChanges);
+  }
+  if (btn) {
+    const label = hasChanges
+      ? `Update ComicInfo.xml (${reasons.join(', ')})`
+      : 'Update ComicInfo.xml';
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+  }
+  updateTrcGroupVisibility();
+  return hasChanges;
+}
+
+async function syncOpenCbzAfterComicInfoUpdate(bookId, mergedBookmarks, { direction, doublePages, soloAlignments }) {
   if (currentBookType !== 'cbz' || currentBookId !== bookId) return;
   comicInfoTocEntries = Array.from(mergedBookmarks.entries())
     .filter(([idx, label]) => idx >= 0 && idx < comicBookPages.length && Boolean(label))
@@ -6673,6 +6762,13 @@ async function syncOpenCbzAfterComicInfoUpdate(bookId, mergedBookmarks) {
     .map(([pageIndex, label]) => ({ pageIndex, label }));
   removedCbzTocPages.clear();
   isEditingCbzToc = false;
+  soloPageExceptions = Array.from(doublePages).sort((a, b) => a - b);
+  soloPageAlignments = { ...soloAlignments };
+  bakedCbzComicInfoState = {
+    direction,
+    soloPages: new Set(doublePages),
+    soloPageAlignments: { ...soloAlignments },
+  };
   await refreshCbzTocState();
   await updateProgressBookmarkMarkers();
   await updatePageBookmarkIndicators();
@@ -6818,9 +6914,18 @@ async function updateComicInfo(bookId) {
           cleanupTx.oncomplete = resolve;
           cleanupTx.onerror = (event) => reject(event.target.error);
         });
-        await syncOpenCbzAfterComicInfoUpdate(bookId, mergedBookmarks);
+        await syncOpenCbzAfterComicInfoUpdate(bookId, mergedBookmarks, {
+          direction: effectiveDirection,
+          doublePages,
+          soloAlignments: effectiveSoloAlignments,
+        });
         notification.textContent = 'ComicInfo.xml is already up to date (cleared pending ToC edits).';
       } else {
+        await syncOpenCbzAfterComicInfoUpdate(bookId, mergedBookmarks, {
+          direction: effectiveDirection,
+          doublePages,
+          soloAlignments: effectiveSoloAlignments,
+        });
         notification.textContent = 'ComicInfo.xml is already up to date.';
       }
       return;
@@ -6859,6 +6964,16 @@ async function updateComicInfo(bookId) {
     if (newCompatibleHashes.length > 0) {
       meta.compatibleHashes = newCompatibleHashes;
     }
+    if (Array.isArray(meta.soloPageExceptions)) {
+      meta.soloPageExceptions = Array.from(doublePages).sort((a, b) => a - b);
+    }
+    if (meta.soloPageAlignments && typeof meta.soloPageAlignments === 'object') {
+      if (Object.keys(effectiveSoloAlignments).length > 0) {
+        meta.soloPageAlignments = { ...effectiveSoloAlignments };
+      } else {
+        delete meta.soloPageAlignments;
+      }
+    }
     delete meta.removedTocPages;
     metadataStore.put(meta);
     tocBookmarkIdsToGraduate.forEach(id => bookmarksStore.delete(id));
@@ -6868,7 +6983,11 @@ async function updateComicInfo(bookId) {
       tx.onerror = (event) => reject(event.target.error);
     });
 
-    await syncOpenCbzAfterComicInfoUpdate(bookId, mergedBookmarks);
+    await syncOpenCbzAfterComicInfoUpdate(bookId, mergedBookmarks, {
+      direction: effectiveDirection,
+      doublePages,
+      soloAlignments: effectiveSoloAlignments,
+    });
     notification.textContent = 'ComicInfo.xml updated.';
   } catch (error) {
     console.error('Error updating ComicInfo.xml:', error);
@@ -8114,6 +8233,8 @@ async function openComicBook(bookRecord, metadata) {
   readerView.style.display = 'block';
   readerView.classList.add('comic-mode'); // Add class to hide epub controls
   readerView.classList.remove('has-cbz-toc');
+  readerView.classList.remove('has-cbz-comicinfo-changes');
+  bakedCbzComicInfoState = null;
   hideControls();
   updateTrcGroupVisibility();
 
@@ -8183,6 +8304,12 @@ async function openComicBook(bookRecord, metadata) {
   } else {
     currentBookDirection = comicInfo.direction || 'rtl';
   }
+
+  bakedCbzComicInfoState = {
+    direction: comicInfo.direction,
+    soloPages: new Set(comicInfo.soloPages),
+    soloPageAlignments: normalizeSoloPageAlignments(lerMeta.soloPageAlignments, comicBookPages.length),
+  };
 
   document.getElementById('reader-view').dataset.direction = currentBookDirection;
   updateDirectionButton();

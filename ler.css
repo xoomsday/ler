@@ -1512,7 +1512,7 @@ h1 {
   display: none;
 }
 
-.comic-mode #update-comicinfo-pill {
+.comic-mode.has-cbz-comicinfo-changes #update-comicinfo-pill {
   display: flex;
 }
 
