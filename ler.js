@@ -1088,7 +1088,26 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+function closeBookshelfMenus({ except = null } = {}) {
+  let closedAny = false;
+  ['state-filter-options', 'tag-filter-options', 'app-menu-options'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el && el !== except && el.classList.contains('show')) {
+      el.classList.remove('show');
+      closedAny = true;
+    }
+  });
+  document.querySelectorAll('.menu-content.show-menu').forEach((menuEl) => {
+    if (menuEl !== except) {
+      menuEl.classList.remove('show-menu');
+      closedAny = true;
+    }
+  });
+  return closedAny;
+}
+
 function enterSelectionMode() {
+  closeBookshelfMenus();
   isSelectionModeActive = true;
   document.getElementById('book-management').classList.add('selection-mode');
   elementStyle('library-controls').display = 'none';
@@ -1645,6 +1664,10 @@ window.addEventListener('load', async () => {
         closeTagEditor();
         return;
       }
+      if (elementStyle('reader-view').display === 'none' && closeBookshelfMenus()) {
+        event.preventDefault();
+        return;
+      }
     }
     if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) {
       return;
@@ -1678,26 +1701,15 @@ window.addEventListener('load', async () => {
     }
 
     if (!isFilterBtn && !isInsideFilterOptions) {
-      if (stateFilterOptions.classList.contains('show')) {
-        stateFilterOptions.classList.remove('show');
-      }
-      if (tagFilterOptions.classList.contains('show')) {
-        tagFilterOptions.classList.remove('show');
-      }
-      if (appMenuOptions.classList.contains('show')) {
-        appMenuOptions.classList.remove('show');
-      }
+      closeBookshelfMenus();
     } else if (isFilterBtn) {
-      // If clicking a filter button, close OTHER menus
-      if (isFilterBtn.id !== 'state-filter-btn' && stateFilterOptions.classList.contains('show')) {
-        stateFilterOptions.classList.remove('show');
-      }
-      if (isFilterBtn.id !== 'tag-filter-btn' && tagFilterOptions.classList.contains('show')) {
-        tagFilterOptions.classList.remove('show');
-      }
-      if (isFilterBtn.id !== 'app-menu-btn' && appMenuOptions.classList.contains('show')) {
-        appMenuOptions.classList.remove('show');
-      }
+      // If clicking a filter/menu button, close all OTHER menus (including book tile menus)
+      const keepId =
+        isFilterBtn.id === 'state-filter-btn' ? 'state-filter-options' :
+        isFilterBtn.id === 'tag-filter-btn' ? 'tag-filter-options' :
+        isFilterBtn.id === 'app-menu-btn' ? 'app-menu-options' : null;
+      const keepEl = keepId ? document.getElementById(keepId) : null;
+      closeBookshelfMenus({ except: keepEl });
     }
   });
 
@@ -7929,16 +7941,23 @@ function displayBooks(append = false) {
           resetMenu.appendChild(link);
         });
 
+        menuContent.addEventListener('click', (event) => {
+          event.stopPropagation();
+        });
+
         menu.appendChild(menuContent);
 
         menu.addEventListener('click', (event) => {
           event.stopPropagation();
-          menuContent.classList.toggle('show-menu');
+          const willOpen = !menuContent.classList.contains('show-menu');
+          closeBookshelfMenus({ except: willOpen ? menuContent : null });
+          menuContent.classList.toggle('show-menu', willOpen);
         });
 
         deleteLink.addEventListener('click', (event) => {
           event.preventDefault();
           event.stopPropagation();
+          menuContent.classList.remove('show-menu');
           if (confirm(`Are you sure you want to delete "${bookName}"?`)) {
             deleteBook(bookId);
           }
