@@ -50,6 +50,8 @@ let isAutoReading = false;
 let isTTSPaused = false;
 let ttsRate = 1.0;
 let ttsPitch = 1.0;
+let ttsSpeakToken = 0;
+let ttsPageTurnTimer = null;
 let isSelectionModeActive = false;
 let selectedBookIds = new Set();
 let forceSimpleNext = true;
@@ -735,7 +737,16 @@ function chunkText(text) {
   return chunks;
 }
 
+function clearTtsPageTurnTimer() {
+  if (ttsPageTurnTimer !== null) {
+    clearTimeout(ttsPageTurnTimer);
+    ttsPageTurnTimer = null;
+  }
+}
+
 function cancelCurrentUtterance() {
+  ttsSpeakToken++;
+  clearTtsPageTurnTimer();
   if (currentUtterance) {
     currentUtterance.onend = null;
     currentUtterance.onerror = null;
@@ -746,6 +757,39 @@ function cancelCurrentUtterance() {
   }
 }
 
+function updateTtsUi() {
+  const readerView = document.getElementById('reader-view');
+  const wasActive = readerView.classList.contains('tts-active');
+  readerView.classList.toggle('tts-active', isAutoReading);
+
+  if (!isAutoReading) {
+    elementStyle('tts-play').display = 'inline-block';
+    elementStyle('tts-pause').display = 'none';
+    elementStyle('tts-stop').display = 'none';
+  } else if (isTTSPaused) {
+    elementStyle('tts-play').display = 'inline-block';
+    elementStyle('tts-pause').display = 'none';
+    elementStyle('tts-stop').display = 'inline-block';
+  } else {
+    elementStyle('tts-play').display = 'none';
+    elementStyle('tts-pause').display = 'inline-block';
+    elementStyle('tts-stop').display = 'inline-block';
+  }
+
+  if (wasActive !== isAutoReading) {
+    updateTocOverlayPosition();
+  }
+}
+
+function scheduleNextTtsRead(delayMs, token) {
+  clearTtsPageTurnTimer();
+  ttsPageTurnTimer = setTimeout(() => {
+    ttsPageTurnTimer = null;
+    if (token !== ttsSpeakToken || !isAutoReading || isTTSPaused) return;
+    readCurrentPage();
+  }, delayMs);
+}
+
 function updateTTSRate(newRate) {
   ttsRate = Math.max(0.1, Math.min(10, parseFloat(newRate.toFixed(1))));
   document.getElementById('tts-rate-value').textContent = ttsRate.toFixed(1);
@@ -754,7 +798,7 @@ function updateTTSRate(newRate) {
   if (isAutoReading) {
     cancelCurrentUtterance();
     if (!isTTSPaused) {
-      readCurrentPage();
+      scheduleNextTtsRead(50, ttsSpeakToken);
     }
   }
 }
@@ -767,26 +811,27 @@ function updateTTSPitch(newPitch) {
   if (isAutoReading) {
     cancelCurrentUtterance();
     if (!isTTSPaused) {
-      readCurrentPage();
+      scheduleNextTtsRead(50, ttsSpeakToken);
     }
   }
 }
 
 async function readCurrentPage() {
-  if (!currentView || !isAutoReading) return;
+  if (!currentView || !isAutoReading || isTTSPaused) return;
+  const token = ttsSpeakToken;
 
   if (currentChunks.length === 0 || currentChunkIndex >= currentChunks.length) {
     const text = await getCurrentPageText();
+    if (token !== ttsSpeakToken || !isAutoReading || isTTSPaused) return;
     currentChunks = chunkText(text);
     currentChunkIndex = 0;
 
     if (currentChunks.length === 0) {
       // If page is blank, just go to the next one
-      if (isAutoReading) {
+      if (isAutoReading && !isTTSPaused) {
         await nextEpubPage();
-        // The relocated event will handle clearing/resetting if needed,
-        // but for auto-reading we just call it again.
-        setTimeout(readCurrentPage, 250);
+        if (token !== ttsSpeakToken || !isAutoReading || isTTSPaused) return;
+        scheduleNextTtsRead(250, token);
       }
       return;
     }
@@ -800,8 +845,9 @@ async function readCurrentPage() {
   utterance.pitch = ttsPitch;
 
   utterance.onend = async () => {
-    if (utterance !== currentUtterance) return;
-    if (isAutoReading) {
+    if (utterance !== currentUtterance || token !== ttsSpeakToken) return;
+    currentUtterance = null;
+    if (isAutoReading && !isTTSPaused) {
       currentChunkIndex++;
       if (currentChunkIndex < currentChunks.length) {
         // Read next chunk on same page
@@ -809,14 +855,16 @@ async function readCurrentPage() {
       } else {
         // Page finished, go to next
         await nextEpubPage();
+        if (token !== ttsSpeakToken || !isAutoReading || isTTSPaused) return;
         // A small delay to allow the next page to render before reading
-        setTimeout(readCurrentPage, 250);
+        scheduleNextTtsRead(250, token);
       }
     }
   };
 
   utterance.onerror = (event) => {
-    if (utterance !== currentUtterance) return;
+    if (utterance !== currentUtterance || token !== ttsSpeakToken) return;
+    currentUtterance = null;
     if (event.error === 'canceled' || event.error === 'interrupted') {
       return;
     }
@@ -827,30 +875,32 @@ async function readCurrentPage() {
   synth.speak(utterance);
 }
 
+function pauseReading() {
+  if (!isAutoReading || isTTSPaused) return;
+  isTTSPaused = true;
+  // Cancel instead of synth.pause() (broken on Android Chrome) while keeping chunk index
+  cancelCurrentUtterance();
+  updateTtsUi();
+}
+
+function resumeReading() {
+  if (!isAutoReading || !isTTSPaused) return;
+  isTTSPaused = false;
+  updateTtsUi();
+  readCurrentPage();
+}
+
 function togglePlayPause() {
   if (!synth) {
     alert('Text-to-Speech is not supported in this browser.');
     return;
   }
 
-  const playButton = document.getElementById('tts-play');
-  const pauseButton = document.getElementById('tts-pause');
-
-  if (isAutoReading && isTTSPaused) { // It's paused, so resume
-    isTTSPaused = false;
-    if (synth.paused && currentUtterance) {
-      synth.resume();
-    } else {
-      readCurrentPage();
-    }
-    playButton.style.display = 'none';
-    pauseButton.style.display = 'inline-block';
-  } else if (isAutoReading) { // It's speaking, so pause
-    isTTSPaused = true;
-    synth.pause();
-    playButton.style.display = 'inline-block';
-    pauseButton.style.display = 'none';
-  } else { // It's not started, so play
+  if (isAutoReading && isTTSPaused) {
+    resumeReading();
+  } else if (isAutoReading) {
+    pauseReading();
+  } else {
     startReading();
   }
 }
@@ -863,13 +913,8 @@ function startReading() {
   if (!synth) return;
   isAutoReading = true;
   isTTSPaused = false;
+  updateTtsUi();
   readCurrentPage();
-
-  document.getElementById('reader-view').classList.add('tts-active');
-  elementStyle('tts-play').display = 'none';
-  elementStyle('tts-pause').display = 'inline-block';
-  elementStyle('tts-stop').display = 'inline-block';
-  updateTocOverlayPosition();
 }
 
 function stopReading() {
@@ -878,13 +923,18 @@ function stopReading() {
   cancelCurrentUtterance();
   currentChunks = [];
   currentChunkIndex = 0;
-
-  document.getElementById('reader-view').classList.remove('tts-active');
-  elementStyle('tts-play').display = 'inline-block';
-  elementStyle('tts-pause').display = 'none';
-  elementStyle('tts-stop').display = 'none';
-  updateTocOverlayPosition();
+  updateTtsUi();
 }
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !isAutoReading || isTTSPaused) {
+    return;
+  }
+  // Self-heal if Android silently stalled an utterance while hidden
+  if (synth && !synth.speaking && !synth.pending && ttsPageTurnTimer === null && !isNavigating) {
+    readCurrentPage();
+  }
+});
 
 function enterSelectionMode() {
   isSelectionModeActive = true;
