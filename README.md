@@ -86,9 +86,8 @@ the browser's IndexedDB.
           or by the last time they were read.
     *   **Tagging System**:
         *   Create, rename, and delete tags directly from the
-          `Edit Tags...` modal (accessible from both the bookshelf `⋮`
-          menu and the bottom of the `Tag` filter dropdown), showing
-          each tag's book count.
+          `Edit Tags...` modal (at the bottom of the `Tag` filter
+          dropdown), showing each tag's book count.
         *   Assign multiple tags to a book.
         *   Filter the library by one or more tags, or select `Untagged`
           (alone or combined with tags) to include books without any tag.

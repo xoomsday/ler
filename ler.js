@@ -1734,12 +1734,6 @@ window.addEventListener('load', async () => {
     appMenuOptions.classList.remove('show');
   });
 
-  addCallback('manage-tags-menu-item', 'click', (e) => {
-    e.preventDefault();
-    appMenuOptions.classList.remove('show');
-    openTagManager();
-  });
-
   addCallback('fullscreen-menu-item', 'click', (e) => {
     e.preventDefault();
     appMenuOptions.classList.remove('show');
