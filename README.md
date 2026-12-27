@@ -200,6 +200,9 @@ the browser's IndexedDB.
         *   **Ruby/Furigana Support**: Intelligently handles `<ruby>`
           tags and maintains a cache to remember pronunciations for
           words even when omitted in later occurrences.
+        *   **Screen Wake Lock**: Keeps the display awake while TTS is
+          actively speaking (releasing on pause, stop, or reader close)
+          so screen timeout does not interrupt reading aloud.
     *   **Keyboard Navigation**:
         *   **For All Views**:
             *   `ArrowLeft` / `ArrowRight`: Turn page left / right.

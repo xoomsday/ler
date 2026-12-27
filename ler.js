@@ -52,6 +52,8 @@ let ttsRate = 1.0;
 let ttsPitch = 1.0;
 let ttsSpeakToken = 0;
 let ttsPageTurnTimer = null;
+let ttsWakeLock = null;
+let ttsWakeLockRequestToken = 0;
 let isSelectionModeActive = false;
 let selectedBookIds = new Set();
 let forceSimpleNext = true;
@@ -757,6 +759,46 @@ function cancelCurrentUtterance() {
   }
 }
 
+async function acquireTtsWakeLock() {
+  if (!('wakeLock' in navigator) || typeof navigator.wakeLock.request !== 'function') {
+    return;
+  }
+  if (document.visibilityState !== 'visible' || !isAutoReading || isTTSPaused) {
+    return;
+  }
+  if (ttsWakeLock && !ttsWakeLock.released) {
+    return;
+  }
+  const token = ++ttsWakeLockRequestToken;
+  try {
+    const sentinel = await navigator.wakeLock.request('screen');
+    if (token !== ttsWakeLockRequestToken ||
+        !isAutoReading ||
+        isTTSPaused ||
+        document.visibilityState !== 'visible') {
+      sentinel.release().catch(() => {});
+      return;
+    }
+    ttsWakeLock = sentinel;
+    sentinel.addEventListener('release', () => {
+      if (ttsWakeLock === sentinel) {
+        ttsWakeLock = null;
+      }
+    });
+  } catch (err) {
+    console.warn('Could not acquire screen wake lock:', err);
+  }
+}
+
+function releaseTtsWakeLock() {
+  ttsWakeLockRequestToken++;
+  if (ttsWakeLock) {
+    const sentinel = ttsWakeLock;
+    ttsWakeLock = null;
+    sentinel.release().catch(() => {});
+  }
+}
+
 function updateTtsUi() {
   const readerView = document.getElementById('reader-view');
   const wasActive = readerView.classList.contains('tts-active');
@@ -868,6 +910,11 @@ async function readCurrentPage() {
     if (event.error === 'canceled' || event.error === 'interrupted') {
       return;
     }
+    if (document.visibilityState === 'hidden') {
+      console.warn('SpeechSynthesisUtterance interrupted while hidden:', event.error);
+      pauseReading();
+      return;
+    }
     console.error('SpeechSynthesisUtterance.onerror', event);
     stopReading();
   };
@@ -880,12 +927,14 @@ function pauseReading() {
   isTTSPaused = true;
   // Cancel instead of synth.pause() (broken on Android Chrome) while keeping chunk index
   cancelCurrentUtterance();
+  releaseTtsWakeLock();
   updateTtsUi();
 }
 
 function resumeReading() {
   if (!isAutoReading || !isTTSPaused) return;
   isTTSPaused = false;
+  acquireTtsWakeLock();
   updateTtsUi();
   readCurrentPage();
 }
@@ -913,6 +962,7 @@ function startReading() {
   if (!synth) return;
   isAutoReading = true;
   isTTSPaused = false;
+  acquireTtsWakeLock();
   updateTtsUi();
   readCurrentPage();
 }
@@ -921,6 +971,7 @@ function stopReading() {
   isAutoReading = false;
   isTTSPaused = false;
   cancelCurrentUtterance();
+  releaseTtsWakeLock();
   currentChunks = [];
   currentChunkIndex = 0;
   updateTtsUi();
@@ -930,6 +981,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !isAutoReading || isTTSPaused) {
     return;
   }
+  acquireTtsWakeLock();
   // Self-heal if Android silently stalled an utterance while hidden
   if (synth && !synth.speaking && !synth.pending && ttsPageTurnTimer === null && !isNavigating) {
     readCurrentPage();
