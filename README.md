@@ -90,7 +90,8 @@ the browser's IndexedDB.
         *   Filter the library by one or more tags, or select `Untagged`
           (alone or combined with tags) to include books without any tag.
     *   **Bulk Operations**:
-        *   Enter a "selection mode" by long-pressing on a book.
+        *   Enter "selection mode" by long-pressing on a book or
+          choosing `Select Books` from the bookshelf `⋮` menu.
         *   Select multiple books to perform actions on them
           simultaneously.
         *   Bulk delete selected books.

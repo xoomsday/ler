@@ -1695,6 +1695,14 @@ window.addEventListener('load', async () => {
   });
 
   // --- Event Listeners for Menu Actions ---
+  addCallback('select-books-menu-item', 'click', (e) => {
+    e.preventDefault();
+    appMenuOptions.classList.remove('show');
+    if (!isSelectionModeActive) {
+      enterSelectionMode();
+    }
+  });
+
   addCallback('export-progress-menu-item', 'click', (e) => {
     e.preventDefault();
     exportProgress();
@@ -1711,6 +1719,12 @@ window.addEventListener('load', async () => {
     e.preventDefault();
     appMenuOptions.classList.remove('show');
     openTagManager();
+  });
+
+  addCallback('fullscreen-menu-item', 'click', (e) => {
+    e.preventDefault();
+    appMenuOptions.classList.remove('show');
+    toggleFullscreen();
   });
 
   addCallback('dark-mode-menu-item', 'click', (e) => {
@@ -2894,14 +2908,19 @@ async function decreaseLineHeight() {
 }
 
 function updateFullscreenButton() {
-  const btn = document.getElementById('fullscreen-toggle');
-  if (!btn) return;
   const isFullscreen = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
-  btn.classList.toggle('is-fullscreen', isFullscreen);
   const label = isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen';
-  btn.title = label;
-  btn.setAttribute('aria-label', label);
-  btn.setAttribute('aria-pressed', isFullscreen ? 'true' : 'false');
+  const btn = document.getElementById('fullscreen-toggle');
+  if (btn) {
+    btn.classList.toggle('is-fullscreen', isFullscreen);
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('aria-pressed', isFullscreen ? 'true' : 'false');
+  }
+  const menuItem = document.getElementById('fullscreen-menu-item');
+  if (menuItem) {
+    menuItem.textContent = isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen';
+  }
 }
 
 async function toggleFullscreen() {
