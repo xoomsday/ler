@@ -1,4 +1,4 @@
-const CACHE_SERIAL = '93';
+const CACHE_SERIAL = '94';
 const CACHE_BASE = 'ler-cache-';
 const CACHE_NAME = CACHE_BASE + CACHE_SERIAL;
 

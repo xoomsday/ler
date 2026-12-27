@@ -931,6 +931,23 @@ h1 {
   color: #1a73e8;
 }
 
+#update-comicinfo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#update-comicinfo-btn svg {
+  width: 1.05em;
+  height: 1.05em;
+  display: block;
+}
+
+#update-comicinfo-btn:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
 #epub-layout-toggle.active {
   background-color: #e6f2ff;
   color: #0b5394;
@@ -1488,6 +1505,14 @@ h1 {
 }
 
 .comic-mode.show-spread-toggle #spread-toggle-pill {
+  display: flex;
+}
+
+#update-comicinfo-pill {
+  display: none;
+}
+
+.comic-mode #update-comicinfo-pill {
   display: flex;
 }
 

@@ -1415,6 +1415,11 @@ window.addEventListener('load', async () => {
   addCallback('direction-toggle', 'click', toggleDirection);
   addCallback('fit-mode-toggle', 'click', toggleCbzFitMode);
   addCallback('spread-toggle', 'click', toggleSpread);
+  addCallback('update-comicinfo-btn', 'click', () => {
+    if (currentBookType === 'cbz' && currentBookId != null) {
+      updateComicInfo(currentBookId);
+    }
+  });
 
   addCallback('tts-play', 'click', togglePlayPause);
   addCallback('tts-pause', 'click', togglePlayPause);
@@ -6658,7 +6663,30 @@ function buildUpdatedComicInfoXml(existingXmlString, {
     : `<?xml version="1.0" encoding="utf-8"?>\n${serialized}`;
 }
 
+let isUpdatingComicInfo = false;
+
+async function syncOpenCbzAfterComicInfoUpdate(bookId, mergedBookmarks) {
+  if (currentBookType !== 'cbz' || currentBookId !== bookId) return;
+  comicInfoTocEntries = Array.from(mergedBookmarks.entries())
+    .filter(([idx, label]) => idx >= 0 && idx < comicBookPages.length && Boolean(label))
+    .sort((a, b) => a[0] - b[0])
+    .map(([pageIndex, label]) => ({ pageIndex, label }));
+  removedCbzTocPages.clear();
+  isEditingCbzToc = false;
+  await refreshCbzTocState();
+  await updateProgressBookmarkMarkers();
+  await updatePageBookmarkIndicators();
+  await refreshBookmarksOverlayIfOpen();
+}
+
 async function updateComicInfo(bookId) {
+  if (isUpdatingComicInfo) return;
+  isUpdatingComicInfo = true;
+  const readerBtn = document.getElementById('update-comicinfo-btn');
+  if (readerBtn) readerBtn.disabled = true;
+
+  const existingToast = document.getElementById('toast-notification');
+  if (existingToast) existingToast.remove();
   const notification = document.createElement('div');
   notification.id = 'toast-notification';
   notification.textContent = 'Updating ComicInfo.xml...';
@@ -6790,6 +6818,7 @@ async function updateComicInfo(bookId) {
           cleanupTx.oncomplete = resolve;
           cleanupTx.onerror = (event) => reject(event.target.error);
         });
+        await syncOpenCbzAfterComicInfoUpdate(bookId, mergedBookmarks);
         notification.textContent = 'ComicInfo.xml is already up to date (cleared pending ToC edits).';
       } else {
         notification.textContent = 'ComicInfo.xml is already up to date.';
@@ -6839,11 +6868,14 @@ async function updateComicInfo(bookId) {
       tx.onerror = (event) => reject(event.target.error);
     });
 
+    await syncOpenCbzAfterComicInfoUpdate(bookId, mergedBookmarks);
     notification.textContent = 'ComicInfo.xml updated.';
   } catch (error) {
     console.error('Error updating ComicInfo.xml:', error);
     alert(`An error occurred while updating ComicInfo.xml: ${error.message}`);
   } finally {
+    isUpdatingComicInfo = false;
+    if (readerBtn) readerBtn.disabled = false;
     setTimeout(() => {
       if (document.body.contains(notification)) {
         document.body.removeChild(notification);
