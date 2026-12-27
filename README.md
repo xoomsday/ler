@@ -24,6 +24,15 @@ the browser's IndexedDB.
       pages' dimensions to scale the content to fit the screen
       perfectly, minimizing wasted space. This calculation is re-run
       automatically whenever the window is resized.
+    *   **Fit-Height Horizontal Pan Mode**: A device-local toolbar
+      toggle (and the `h` keyboard shortcut) scales pages to fill the
+      full screen height on narrow portrait screens, starting on the
+      reading-direction edge (right side in RTL, left side in LTR).
+      Advancing via the edge buttons, horizontal swipes, or keyboard
+      smoothly pans across overlapping horizontal stops (2 stops on
+      typical manga pages, more on wide double-page scans) before
+      turning to the next page, and stepping backward reverses through
+      the stops seamlessly.
     *   **Manual Spread Control**: A compact pictogram pill (and the `s`
       keyboard shortcut) lets you manually override automatic spread
       layout in landscape view. On pairable portrait pages, it cycles
@@ -225,6 +234,7 @@ the browser's IndexedDB.
         *   **For Comic Reader**:
             *   `s`: Cycle **s**pread layout (paired / solo center /
               left / right).
+            *   `h`: Toggle fit-to-**h**eight horizontal pan mode.
             *   `m`: Toggle Bookmarks overlay.
             *   `b`: Add **b**ookmark at current page (latter page in a
               spread).
@@ -275,8 +285,9 @@ the browser's IndexedDB.
 9.  **Adjust TTS**: Use the controls in the TTS pill to adjust speech
     rate and pitch.
 10. **Adjust Display (Comic)**: Use the on-screen pill controls to
-    toggle reading direction (LTR/RTL) or cycle spread layout (paired /
-    solo center / left / right), or press `s` to cycle spread layout.
+    toggle reading direction (LTR/RTL), switch between Fit-Page and
+    Fit-Height horizontal pan (`h`), or cycle spread layout (paired /
+    solo center / left / right, `s`).
 11. **Use TOC/Bookmarks**: Click the `☰` (Table of Contents, EPUB and
     CBZ with ToC entries) or `🔖` (Bookmarks, EPUB and CBZ) buttons to
     access those features, and `↩` / `↪` (or `Alt+←` / `Alt+→`) to jump

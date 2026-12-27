@@ -909,6 +909,28 @@ h1 {
   display: block;
 }
 
+#fit-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#fit-mode-toggle svg {
+  width: 1.25em;
+  height: 1.05em;
+  display: none;
+}
+
+#fit-mode-toggle[data-mode="page"] .icon-fit-page,
+#fit-mode-toggle[data-mode="height"] .icon-fit-height {
+  display: block;
+}
+
+#fit-mode-toggle[data-mode="height"] {
+  background-color: #e6f2ff;
+  color: #1a73e8;
+}
+
 #epub-layout-toggle.active {
   background-color: #e6f2ff;
   color: #0b5394;
@@ -966,6 +988,20 @@ h1 {
   display: flex;
   justify-content: center; /* Center horizontally */
   align-items: center;   /* Center vertically */
+}
+
+.cbz-pan-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  will-change: transform;
+}
+
+.cbz-pan-stage img {
+  flex-shrink: 0;
+  max-width: none;
+  display: block;
 }
 
 .cbz-blank-spacer {
@@ -1436,6 +1472,14 @@ h1 {
 }
 
 .comic-mode #direction-toggle-pill {
+  display: flex;
+}
+
+#fit-mode-toggle-pill {
+  display: none;
+}
+
+.comic-mode #fit-mode-toggle-pill {
   display: flex;
 }
 

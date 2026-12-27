@@ -83,7 +83,7 @@
       <div style="display: inline; position: absolute;
                   font-size: 8pt;
                   right: 2px; top: 0; opacity: 0.3"
-           id="dateStamp">20261227.0223</div>
+           id="dateStamp">20261227.0650</div>
       </div>
     <div id="book-grid">
       <div id="infinite-scroll-trigger"></div>
@@ -198,6 +198,21 @@
         <div class="trc-group">
           <div class="control-pill" id="direction-toggle-pill">
             <button id="direction-toggle">LTR</button>
+          </div>
+          <div class="control-pill" id="fit-mode-toggle-pill">
+            <button id="fit-mode-toggle" type="button" data-mode="page"
+                    title="Fit: Whole page — click or press 'h' for Fit height"
+                    aria-label="Fit: Whole page"
+                    aria-pressed="false">
+              <svg class="icon-fit-page" viewBox="0 0 18 16" aria-hidden="true">
+                <rect x="1.5" y="1.5" width="15" height="13" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-opacity="0.5"/>
+                <rect x="4.5" y="4" width="9" height="8" rx="0.75" fill="currentColor"/>
+              </svg>
+              <svg class="icon-fit-height" viewBox="0 0 18 16" aria-hidden="true">
+                <path d="M2.5 2H15.5M2.5 14H15.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                <path d="M9 4.2V11.8M6.5 6.7L9 4.2L11.5 6.7M6.5 9.3L9 11.8L11.5 9.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
           </div>
           <div class="control-pill" id="spread-toggle-pill">
             <button id="spread-toggle" type="button" data-mode="paired" title="Spread: Paired" aria-label="Spread: Paired">

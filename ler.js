@@ -12,6 +12,7 @@ const STORE_TAGS_NAME = 'tags';
 const STORE_BOOK_TAGS_NAME = 'book_tags';
 const UNTAGGED_TAG_FILTER = 'untagged';
 const LER_CBZ_METADATA_FILENAME = 'ler-metadata.json';
+const CBZ_FIT_MODE_STORAGE_KEY = 'ler-cbz-fit-mode';
 
 let db;
 let currentBook;
@@ -40,6 +41,9 @@ let pagesCurrentlyDisplayed = 1;
 let soloPageExceptions = [];
 let soloPageAlignments = {};
 let currentComicSpreadCanPair = false;
+let currentCbzFitMode = 'page'; // 'page' | 'height'
+let cbzPanOffsets = [0];
+let cbzPanIndex = 0;
 let comicInfoTocEntries = [];
 let cbzTocBookmarkEntries = [];
 let removedCbzTocPages = new Set();
@@ -295,8 +299,66 @@ function hasActiveReaderBook() {
     : Boolean(currentView);
 }
 
+function canPanCbzWithinPage(isNext) {
+  if (currentBookType !== 'cbz' || cbzPanOffsets.length <= 1) return false;
+  return isNext
+    ? cbzPanIndex < cbzPanOffsets.length - 1
+    : cbzPanIndex > 0;
+}
+
+function computeCbzPanOffsets(stageWidth, viewerWidth, direction) {
+  const overflow = stageWidth - viewerWidth;
+  if (overflow <= 8 || viewerWidth <= 0) {
+    return [0];
+  }
+  // Guarantee at least ~10% viewport overlap between adjacent stops so
+  // speech bubbles near seams stay readable.
+  const maxStep = Math.max(1, viewerWidth * 0.9);
+  const stopCount = Math.max(2, Math.ceil(overflow / maxStep) + 1);
+  const half = overflow / 2;
+  const startX = direction === 'rtl' ? -half : half;
+  const endX = -startX;
+  const offsets = [];
+  for (let i = 0; i < stopCount; i++) {
+    const t = i / (stopCount - 1);
+    offsets.push(startX + (endX - startX) * t);
+  }
+  return offsets;
+}
+
+function updateCbzProgressLabel() {
+  const currentLabel = document.getElementById('progress-current-label');
+  if (!currentLabel) return;
+  const base = `${currentComicPage + 1}`;
+  currentLabel.textContent = cbzPanOffsets.length > 1
+    ? `${base} (${cbzPanIndex + 1}/${cbzPanOffsets.length})`
+    : base;
+}
+
+function applyCbzPanTransform(animate = false) {
+  const stage = document.querySelector('#viewer .cbz-pan-stage');
+  if (!stage) return;
+  const offset = cbzPanOffsets[cbzPanIndex] || 0;
+  if (animate && !prefersReducedMotion()) {
+    stage.style.transition = `transform ${PAGE_SLIDE_IN_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+  } else {
+    stage.style.transition = 'none';
+  }
+  stage.style.transform = offset === 0 ? '' : `translateX(${offset}px)`;
+}
+
+function panCbzToStop(newIndex, animate = true) {
+  const clamped = Math.max(0, Math.min(newIndex, cbzPanOffsets.length - 1));
+  if (clamped === cbzPanIndex) return false;
+  cbzPanIndex = clamped;
+  applyCbzPanTransform(animate);
+  updateCbzProgressLabel();
+  return true;
+}
+
 function canNavigatePage(isNext) {
   if (currentBookType === 'cbz') {
+    if (canPanCbzWithinPage(isNext)) return true;
     return isNext
       ? (currentComicPage + pagesCurrentlyDisplayed < comicBookPages.length)
       : (currentComicPage > 0);
@@ -508,7 +570,17 @@ function handleContentTouchMove(event) {
   touchDragState.dx = rawDx;
 
   const goNext = currentBookDirection === 'rtl' ? rawDx > 0 : rawDx < 0;
-  const visualDx = canNavigatePage(goNext) ? rawDx : rawDx * SWIPE_BOUNDARY_DAMPING;
+  let visualDx;
+  if (canPanCbzWithinPage(goNext)) {
+    const nextIdx = goNext ? cbzPanIndex + 1 : cbzPanIndex - 1;
+    const maxPan = Math.abs(cbzPanOffsets[nextIdx] - cbzPanOffsets[cbzPanIndex]);
+    const absRaw = Math.abs(rawDx);
+    visualDx = absRaw <= maxPan
+      ? rawDx
+      : Math.sign(rawDx) * (maxPan + (absRaw - maxPan) * SWIPE_BOUNDARY_DAMPING);
+  } else {
+    visualDx = canNavigatePage(goNext) ? rawDx : rawDx * SWIPE_BOUNDARY_DAMPING;
+  }
   viewer.style.transform = `translateX(${visualDx}px)`;
 }
 
@@ -531,13 +603,39 @@ async function handleContentTouchEnd(event, iframeElement = null) {
     const vw = readerView.clientWidth || window.innerWidth || 360;
     const absDx = Math.abs(dragState.dx);
     const releaseVx = (Date.now() - dragState.lastTime) <= 100 ? dragState.vx : 0;
-    const isDistanceCommit = absDx >= vw * SWIPE_COMMIT_RATIO;
+    const goNext = currentBookDirection === 'rtl' ? dragState.dx > 0 : dragState.dx < 0;
+    const isIntraPan = canPanCbzWithinPage(goNext);
+    const nextPanIdx = isIntraPan ? (goNext ? cbzPanIndex + 1 : cbzPanIndex - 1) : cbzPanIndex;
+    const panDelta = isIntraPan ? (cbzPanOffsets[nextPanIdx] - cbzPanOffsets[cbzPanIndex]) : 0;
+    const commitThreshold = isIntraPan
+      ? Math.min(vw * SWIPE_COMMIT_RATIO, Math.abs(panDelta) * 0.35)
+      : vw * SWIPE_COMMIT_RATIO;
+    const isDistanceCommit = absDx >= commitThreshold;
     const isFlickCommit = absDx >= SWIPE_FLICK_MIN_DISTANCE &&
       Math.abs(releaseVx) >= SWIPE_FLICK_MIN_VELOCITY &&
       Math.sign(releaseVx) === Math.sign(dragState.dx);
-    const goNext = currentBookDirection === 'rtl' ? dragState.dx > 0 : dragState.dx < 0;
 
     if (isDistanceCommit || isFlickCommit) {
+      if (isIntraPan) {
+        isSwipeTransitioning = true;
+        const panSpan = Math.max(1, Math.abs(panDelta));
+        const remainingRatio = Math.max(0, Math.min(1, Math.abs(panDelta - dragState.dx) / panSpan));
+        const panDuration = remainingRatio < 0.01
+          ? 0
+          : Math.max(60, Math.round(PAGE_SLIDE_IN_MS * remainingRatio));
+        const { token: panToken, promise: panDone } = animateViewerTo(panDelta, panDuration);
+        try {
+          await panDone;
+          if (panToken !== viewerAnimToken) return;
+          cbzPanIndex = nextPanIdx;
+          applyCbzPanTransform(false);
+          resetViewerTransform();
+          updateCbzProgressLabel();
+        } finally {
+          isSwipeTransitioning = false;
+        }
+        return;
+      }
       if (!canNavigatePage(goNext)) {
         snapViewerBack();
         if (goNext) {
@@ -1236,6 +1334,12 @@ window.addEventListener('load', async () => {
     currentEpubColumnMode = savedColumnMode;
   }
 
+  const savedCbzFitMode = localStorage.getItem(CBZ_FIT_MODE_STORAGE_KEY);
+  if (savedCbzFitMode === 'page' || savedCbzFitMode === 'height') {
+    currentCbzFitMode = savedCbzFitMode;
+  }
+  updateCbzFitModeButton();
+
   addCallback('open-file-button', 'click', handleFileOpen);
   addCallback('close-reader', 'click', () => closeReader());
   const endOfBookOverlay = document.getElementById('end-of-book-overlay');
@@ -1309,6 +1413,7 @@ window.addEventListener('load', async () => {
     }
   });
   addCallback('direction-toggle', 'click', toggleDirection);
+  addCallback('fit-mode-toggle', 'click', toggleCbzFitMode);
   addCallback('spread-toggle', 'click', toggleSpread);
 
   addCallback('tts-play', 'click', togglePlayPause);
@@ -1325,7 +1430,7 @@ window.addEventListener('load', async () => {
     if (elementStyle('reader-view').display !== 'block') return;
     updateProgressTocMarkers();
     if (currentBookType === 'cbz') {
-      displayComicPage(currentComicPage, true);
+      displayComicPage(currentComicPage, true, { initialPan: 'preserve' });
     } else if (currentBookType === 'epub' && currentView) {
       if (currentView.isFixedLayout) {
         requestAnimationFrame(updatePageBookmarkIndicators);
@@ -2317,6 +2422,8 @@ async function closeReader({ returnToLibrary = true } = {}) {
 
   ++currentEpubOpenId;
   isNavigating = false;
+  cbzPanOffsets = [0];
+  cbzPanIndex = 0;
   resetViewerTransform();
   hideEndOfBookOverlay();
 
@@ -2851,6 +2958,9 @@ async function toggleDirection() {
   }
   document.getElementById('reader-view').dataset.direction = currentBookDirection;
   updateDirectionButton();
+  updateCbzFitModeButton();
+  cbzPanOffsets = [0];
+  cbzPanIndex = 0;
 
   // Save the new direction to metadata
   const transaction = db.transaction([STORE_METADATA_NAME], 'readwrite');
@@ -2973,6 +3083,27 @@ function updateDirectionButton() {
   } else {
     button.textContent = 'LTR';
   }
+}
+
+function updateCbzFitModeButton() {
+  const btn = document.getElementById('fit-mode-toggle');
+  if (!btn) return;
+  const isHeight = currentCbzFitMode === 'height';
+  btn.dataset.mode = isHeight ? 'height' : 'page';
+  btn.setAttribute('aria-pressed', isHeight ? 'true' : 'false');
+  const label = isHeight
+    ? "Fit: Fill height (pan horizontally) — click or press 'h' for Fit whole page"
+    : "Fit: Whole page — click or press 'h' for Fit height";
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+}
+
+async function toggleCbzFitMode() {
+  if (currentBookType !== 'cbz') return;
+  currentCbzFitMode = currentCbzFitMode === 'height' ? 'page' : 'height';
+  localStorage.setItem(CBZ_FIT_MODE_STORAGE_KEY, currentCbzFitMode);
+  updateCbzFitModeButton();
+  await displayComicPage(currentComicPage, true);
 }
 
 async function resetFontSettings() {
@@ -4730,6 +4861,10 @@ async function prevEpubPage() {
 
 async function nextCbzPage() {
   if (isEndOfBookOverlayOpen()) return;
+  if (canPanCbzWithinPage(true)) {
+    panCbzToStop(cbzPanIndex + 1, true);
+    return;
+  }
   const nextPageNum = currentComicPage + pagesCurrentlyDisplayed;
   if (nextPageNum < comicBookPages.length) {
     pendingPageSlideDir = getPageSlideDirection(true);
@@ -4745,10 +4880,14 @@ async function nextCbzPage() {
 }
 
 async function prevCbzPage() {
+  if (canPanCbzWithinPage(false)) {
+    panCbzToStop(cbzPanIndex - 1, true);
+    return;
+  }
   if (currentComicPage <= 0) return;
   pendingPageSlideDir = getPageSlideDirection(false);
   try {
-    await displayComicPage(currentComicPage - 1, true);
+    await displayComicPage(currentComicPage - 1, true, { initialPan: 'end' });
   } finally {
     pendingPageSlideDir = null;
   }
@@ -4877,6 +5016,9 @@ async function handleCbzKeyPress(event) {
   case 's':
     toggleSpread();
     break;
+  case 'h':
+    toggleCbzFitMode();
+    break;
   case 'm':
     toggleBookmarksOverlay();
     break;
@@ -4918,6 +5060,7 @@ function generateHelpContent(bookType) {
       { key: 'Space / Backspace', description: 'Next / previous page' },
       { key: 'Alt+← / Alt+→', description: 'Jump back / forward' },
       { key: 's', description: 'Cycle spread layout (paired / solo center / left / right)' },
+      { key: 'h', description: 'Toggle fit-to-height horizontal pan mode' },
       { key: 'm', description: 'Toggle Bookmarks' },
       { key: 'b', description: 'Add bookmark' },
       { key: 'B', description: 'Remove bookmark(s) on current screen' },
@@ -7960,6 +8103,9 @@ async function openComicBook(bookRecord, metadata) {
 
   document.getElementById('reader-view').dataset.direction = currentBookDirection;
   updateDirectionButton();
+  updateCbzFitModeButton();
+  cbzPanOffsets = [0];
+  cbzPanIndex = 0;
 
   const slider = document.getElementById('progress-slider');
   const currentLabel = document.getElementById('progress-current-label');
@@ -8065,7 +8211,7 @@ function findCandidateComicSpreadStart(pageNumber, viewerDims) {
   return pageNumber;
 }
 
-async function displayComicPage(pageNumber, alignToSpread = false) {
+async function displayComicPage(pageNumber, alignToSpread = false, { initialPan = 'start' } = {}) {
   if (pageNumber < 0 || pageNumber >= comicBookPages.length) {
     return;
   }
@@ -8206,7 +8352,9 @@ async function displayComicPage(pageNumber, alignToSpread = false) {
     // Calculate the scale factor to fit the spread in the viewer
     const viewerWidth = viewer.clientWidth;
     const viewerHeight = viewer.clientHeight;
-    const scale = Math.min(viewerWidth / totalWidth, viewerHeight / maxHeight);
+    const scale = currentCbzFitMode === 'height'
+      ? (viewerHeight / maxHeight)
+      : Math.min(viewerWidth / totalWidth, viewerHeight / maxHeight);
 
     // Apply the calculated dimensions to each image
     allDims.forEach((dim, index) => {
@@ -8233,14 +8381,31 @@ async function displayComicPage(pageNumber, alignToSpread = false) {
       }
     }
 
+    const stage = document.createElement('div');
+    stage.className = 'cbz-pan-stage';
+    if (currentBookDirection === 'rtl') {
+      Array.from(fragment.children).reverse().forEach(child => stage.appendChild(child));
+    } else {
+      stage.appendChild(fragment);
+    }
+
+    const stageWidth = totalWidth * scale;
+    cbzPanOffsets = currentCbzFitMode === 'height'
+      ? computeCbzPanOffsets(stageWidth, viewerWidth, currentBookDirection)
+      : [0];
+    if (initialPan === 'end') {
+      cbzPanIndex = cbzPanOffsets.length - 1;
+    } else if (initialPan === 'preserve') {
+      cbzPanIndex = Math.max(0, Math.min(cbzPanIndex, cbzPanOffsets.length - 1));
+    } else {
+      cbzPanIndex = 0;
+    }
 
     viewer.innerHTML = ''; // Clear previous content
     viewer.style.display = 'flex'; // Use flexbox for layout
-    if (currentBookDirection === 'rtl') {
-      Array.from(fragment.children).reverse().forEach(child => viewer.appendChild(child));
-    } else {
-      viewer.appendChild(fragment);
-    }
+    viewer.appendChild(stage);
+    applyCbzPanTransform(false);
+    updateCbzProgressLabel();
 
     consumePendingPageSlideIn();
     updatePageBookmarkIndicators();
