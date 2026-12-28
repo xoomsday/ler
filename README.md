@@ -3,18 +3,24 @@
 ## Goal
 
 The Local Ebook Reader (ler) is a minimalist Progressive Web App (PWA)
-designed for a simple, offline-first, and privacy-focused reading
-experience. It allows users to upload and read their EPUB and CBZ
-books directly in the browser without needing any server-side
-processing or complex software installation.
+designed for a completely local, offline-first reading experience. You
+add EPUB and CBZ files from your device directly into your browser's
+local storage (`IndexedDB`) and read them there—not a single bit of
+your books, bookmarks, tags, or reading progress ever leaves the device
+running the browser. There are no accounts, no cloud storage, and no
+server-side processing; once the static HTML, CSS, and JavaScript files
+are cached on your first visit, everything runs locally and offline.
 
-The core philosophy is to keep the application simple, using vanilla
-JavaScript, HTML, and CSS, and to avoid reliance on heavy frameworks.
-All user data, including the books themselves, is stored locally in
-the browser's IndexedDB.
+The core philosophy is to keep the application simple and transparent,
+using vanilla JavaScript, HTML, and CSS without heavy frameworks.
 
 ## Current Features
 
+*   **Strictly Local, Offline-First PWA**: Install to your home screen
+    and read completely offline after the initial visit. All book files,
+    cover thumbnails, bookmarks, tags, and reading progress live
+    exclusively inside your browser's local `IndexedDB`—nothing is ever
+    uploaded to a server or leaves the machine running the browser.
 *   **EPUB and CBZ Support**: Read both standard e-books and comic book
     archives.
 *   **Advanced Comic Reader View**:
@@ -63,18 +69,18 @@ the browser's IndexedDB.
     `ler-metadata.json` entries preserve solo half-spread alignments
     and compatible content hashes across devices.
 
-*   **Offline-First PWA**: Can be installed to the home screen and used
-    entirely without a network connection after the initial visit.
 *   **Modern Book Management**:
     *   **Grid View**: Displays your library as a grid of book tiles,
       each showing a cover thumbnail, title, and progress bar.
-    *   **Upload Books**: Add EPUB or CBZ files from your local device
-      with the `+` button. Multiple files can be selected and uploaded
-      at once. Selected files are checked against your existing library
-      (by SHA-256 content hash and CBZ `compatibleHashes`, as well as
-      duplicates within the same selection); when duplicates are found,
-      a confirmation modal lists every picked file and skips duplicates
-      by default unless you explicitly check them to add copies anyway.
+    *   **Add Local Books**: Import EPUB or CBZ files from your local
+      device directly into your browser's local library with the `+`
+      button (nothing is sent over the network). Multiple files can be
+      selected and added at once. Selected files are checked against
+      your existing library (by SHA-256 content hash and CBZ
+      `compatibleHashes`, as well as duplicates within the same
+      selection); when duplicates are found, a confirmation modal lists
+      every picked file and skips duplicates by default unless you
+      explicitly check them to add copies anyway.
     *   **Cover Thumbnails**: Automatically extracts and displays a
       resized thumbnail of the book's cover for quick identification.
     *   **Reading Progress**: A progress bar on each tile shows your
@@ -282,9 +288,9 @@ the browser's IndexedDB.
     http.server` or a similar tool.
 2.  **Open the Application**: Navigate to `LocalEbookReader.html` in your
     browser.
-3.  **Upload a Book**: Click the `+` button in the top pane and select
-    one or more `.epub` or `.cbz` files. They will appear in the book
-    grid.
+3.  **Add Books**: Click the `+` button in the top pane and select one
+    or more `.epub` or `.cbz` files from your device to store them in
+    your browser's local library. They will appear in the book grid.
 4.  **Read a Book**: Click on a book's tile. It will open to your last
     read position.
 5.  **Manage Books**: Use the filter, `🔍` title search, and sort
@@ -318,6 +324,8 @@ the browser's IndexedDB.
 ## Technology Stack
 
 *   **Frontend**: Vanilla JavaScript (ES6+), HTML5, CSS3
-*   **Storage**: IndexedDB for storing EPUB file data.
-*   **PWA**: Service Worker for offline capabilities.
-*   **Core Library**: `foliate-js` for EPUB parsing and rendering.
+*   **Storage**: Local browser IndexedDB for storing EPUB and CBZ book
+    files, covers, bookmarks, tags, and reading metadata.
+*   **PWA**: Service Worker for offline caching of the static app shell.
+*   **Core Libraries**: `foliate-js` for EPUB parsing and rendering,
+    and `JSZip` for CBZ archive handling.
