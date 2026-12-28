@@ -33,6 +33,14 @@ the browser's IndexedDB.
       typical manga pages, more on wide double-page scans) before
       turning to the next page, and stepping backward reverses through
       the stops seamlessly.
+    *   **In-App Pinch-Zoom & Pan**: In CBZ view (both fullscreen and
+      normal/standalone modes), two-finger pinch (or `Ctrl`+wheel /
+      trackpad pinch on desktop) and double-tap zoom smoothly up to
+      `4×` anchored to the gesture point, with free 1-finger (or mouse)
+      2D panning while keeping edge page-turn buttons, controls, and
+      bookmark dog-ears pinned to the screen edges. Pinching back to
+      `1×`, double-tapping again, pressing `0`, or turning the page
+      resets zoom cleanly.
     *   **Manual Spread Control**: A compact pictogram pill (and the `s`
       keyboard shortcut) lets you manually override automatic spread
       layout in landscape view. On pairable portrait pages, it cycles
@@ -244,6 +252,7 @@ the browser's IndexedDB.
             *   `s`: Cycle **s**pread layout (paired / solo center /
               left / right).
             *   `h`: Toggle fit-to-**h**eight horizontal pan mode.
+            *   `0`: Reset CBZ zoom to `1×`.
             *   `m`: Toggle Bookmarks overlay.
             *   `b`: Add **b**ookmark at current page (latter page in a
               spread).

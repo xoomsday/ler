@@ -1005,6 +1005,15 @@ h1 {
   display: flex;
   justify-content: center; /* Center horizontally */
   align-items: center;   /* Center vertically */
+  touch-action: none;
+}
+
+.comic-mode.cbz-zoomed #viewer {
+  cursor: grab;
+}
+
+.comic-mode.cbz-zoomed.cbz-dragging #viewer {
+  cursor: grabbing;
 }
 
 .cbz-pan-stage {
@@ -1012,6 +1021,7 @@ h1 {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  transform-origin: center center;
   will-change: transform;
 }
 
@@ -1019,6 +1029,8 @@ h1 {
   flex-shrink: 0;
   max-width: none;
   display: block;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
 .cbz-blank-spacer {

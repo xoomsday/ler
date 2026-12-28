@@ -44,6 +44,22 @@ let currentComicSpreadCanPair = false;
 let currentCbzFitMode = 'page'; // 'page' | 'height'
 let cbzPanOffsets = [0];
 let cbzPanIndex = 0;
+const CBZ_ZOOM_MIN = 1;
+const CBZ_ZOOM_MAX = 4;
+const CBZ_ZOOM_SNAP_THRESHOLD = 1.05;
+const CBZ_DOUBLE_TAP_SCALE = 2;
+const CBZ_DOUBLE_TAP_MS = 300;
+const CBZ_DOUBLE_TAP_DIST = 32;
+let cbzZoomScale = 1;
+let cbzZoomTx = 0;
+let cbzZoomTy = 0;
+let cbzStageBaseWidth = 0;
+let cbzStageBaseHeight = 0;
+let cbzPinchState = null;
+let cbzZoomPanState = null;
+let cbzMousePanState = null;
+let cbzSuppressNextMouseClick = false;
+let cbzLastTap = null;
 let comicInfoTocEntries = [];
 let cbzTocBookmarkEntries = [];
 let removedCbzTocPages = new Set();
@@ -337,16 +353,104 @@ function updateCbzProgressLabel() {
     : base;
 }
 
+function isCbzZoomed() {
+  return currentBookType === 'cbz' && cbzZoomScale > 1.001;
+}
+
+function clampCbzZoomOffset(tx, ty, scale = cbzZoomScale) {
+  const viewer = document.getElementById('viewer');
+  const vw = viewer ? viewer.clientWidth : window.innerWidth;
+  const vh = viewer ? viewer.clientHeight : window.innerHeight;
+  const maxTx = Math.max(0, (cbzStageBaseWidth * scale - vw) / 2);
+  const maxTy = Math.max(0, (cbzStageBaseHeight * scale - vh) / 2);
+  return {
+    tx: Math.max(-maxTx, Math.min(maxTx, tx)),
+    ty: Math.max(-maxTy, Math.min(maxTy, ty)),
+  };
+}
+
+function resetCbzZoomState() {
+  cbzZoomScale = 1;
+  cbzZoomTx = 0;
+  cbzZoomTy = 0;
+  cbzPinchState = null;
+  cbzZoomPanState = null;
+  cbzMousePanState = null;
+  cbzSuppressNextMouseClick = false;
+  cbzLastTap = null;
+  const readerView = document.getElementById('reader-view');
+  if (readerView) {
+    readerView.classList.remove('cbz-zoomed', 'cbz-dragging');
+  }
+}
+
+function snapCbzZoomToOne({ animate = true, pickNearestStop = true } = {}) {
+  const prevTx = cbzZoomTx;
+  if (pickNearestStop && cbzPanOffsets.length > 1) {
+    let bestIdx = cbzPanIndex;
+    let bestDist = Infinity;
+    for (let i = 0; i < cbzPanOffsets.length; i++) {
+      const d = Math.abs(cbzPanOffsets[i] - prevTx);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    cbzPanIndex = bestIdx;
+  }
+  cbzZoomScale = 1;
+  cbzZoomTx = 0;
+  cbzZoomTy = 0;
+  cbzPinchState = null;
+  cbzZoomPanState = null;
+  cbzMousePanState = null;
+  const readerView = document.getElementById('reader-view');
+  if (readerView) {
+    readerView.classList.remove('cbz-zoomed', 'cbz-dragging');
+  }
+  applyCbzPanTransform(animate);
+  updateCbzProgressLabel();
+}
+
+function setCbzZoomAtPoint(targetScale, clientX, clientY, animate = false) {
+  const viewer = document.getElementById('viewer');
+  if (!viewer || cbzStageBaseWidth <= 0 || cbzStageBaseHeight <= 0) return;
+  const clampedScale = Math.max(CBZ_ZOOM_MIN, Math.min(CBZ_ZOOM_MAX, targetScale));
+  if (clampedScale <= 1.001) {
+    snapCbzZoomToOne({ animate, pickNearestStop: true });
+    return;
+  }
+  const rect = viewer.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const prevScale = cbzZoomScale;
+  const prevTx = prevScale > 1.001 ? cbzZoomTx : (cbzPanOffsets[cbzPanIndex] || 0);
+  const prevTy = prevScale > 1.001 ? cbzZoomTy : 0;
+  const ratio = clampedScale / prevScale;
+  const rawTx = (clientX - cx) - ratio * ((clientX - cx) - prevTx);
+  const rawTy = (clientY - cy) - ratio * ((clientY - cy) - prevTy);
+  const clamped = clampCbzZoomOffset(rawTx, rawTy, clampedScale);
+  cbzZoomScale = clampedScale;
+  cbzZoomTx = clamped.tx;
+  cbzZoomTy = clamped.ty;
+  document.getElementById('reader-view')?.classList.add('cbz-zoomed');
+  applyCbzPanTransform(animate);
+}
+
 function applyCbzPanTransform(animate = false) {
   const stage = document.querySelector('#viewer .cbz-pan-stage');
   if (!stage) return;
-  const offset = cbzPanOffsets[cbzPanIndex] || 0;
   if (animate && !prefersReducedMotion()) {
     stage.style.transition = `transform ${PAGE_SLIDE_IN_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`;
   } else {
     stage.style.transition = 'none';
   }
-  stage.style.transform = offset === 0 ? '' : `translateX(${offset}px)`;
+  if (cbzZoomScale > 1.001) {
+    stage.style.transform = `translate3d(${cbzZoomTx}px, ${cbzZoomTy}px, 0) scale(${cbzZoomScale})`;
+  } else {
+    const offset = cbzPanOffsets[cbzPanIndex] || 0;
+    stage.style.transform = offset === 0 ? '' : `translateX(${offset}px)`;
+  }
 }
 
 function panCbzToStop(newIndex, animate = true) {
@@ -475,8 +579,35 @@ function consumePendingPageSlideIn() {
   setTimeout(done, PAGE_SLIDE_IN_MS + 60);
 }
 
+function startCbzPinchFromTouches(t0, t1) {
+  const dist = Math.max(1, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+  cbzPinchState = {
+    startDist: dist,
+    startMidX: (t0.clientX + t1.clientX) / 2,
+    startMidY: (t0.clientY + t1.clientY) / 2,
+    startScale: cbzZoomScale,
+    startTx: isCbzZoomed() ? cbzZoomTx : (cbzPanOffsets[cbzPanIndex] || 0),
+    startTy: isCbzZoomed() ? cbzZoomTy : 0,
+  };
+}
+
 function handleContentTouchStart(event) {
   markTouchInteraction();
+  if (currentBookType === 'cbz' && event.touches && event.touches.length === 2) {
+    touchStartPos = null;
+    cbzLastTap = null;
+    cbzZoomPanState = null;
+    if (touchDragState && touchDragState.locked) {
+      resetViewerTransform();
+    }
+    touchDragState = null;
+    if (hasActiveReaderBook() && !isNavigating && !isSwipeTransitioning && !isReaderMenuOpen()) {
+      hideControls();
+      startCbzPinchFromTouches(event.touches[0], event.touches[1]);
+    }
+    return;
+  }
+
   if (event.touches && event.touches.length === 1) {
     const touch = event.touches[0];
     const now = Date.now();
@@ -487,6 +618,23 @@ function handleContentTouchStart(event) {
       screenY: touch.screenY,
       time: now
     };
+    if (isCbzZoomed()) {
+      touchDragState = null;
+      if (hasActiveReaderBook() && !isNavigating && !isSwipeTransitioning &&
+          !isReaderMenuOpen() && !isInteractiveTarget(event.target)) {
+        cbzZoomPanState = {
+          startX: touch.clientX,
+          startY: touch.clientY,
+          startTx: cbzZoomTx,
+          startTy: cbzZoomTy,
+          moved: false
+        };
+      } else {
+        cbzZoomPanState = null;
+      }
+      return;
+    }
+    cbzZoomPanState = null;
     if (hasActiveReaderBook() && !isNavigating && !isSwipeTransitioning &&
         !isReaderMenuOpen() && !isInteractiveTarget(event.target)) {
       touchDragState = {
@@ -504,6 +652,8 @@ function handleContentTouchStart(event) {
     }
   } else {
     touchStartPos = null;
+    cbzPinchState = null;
+    cbzZoomPanState = null;
     if (touchDragState && touchDragState.locked) {
       snapViewerBack();
     }
@@ -512,6 +662,57 @@ function handleContentTouchStart(event) {
 }
 
 function handleContentTouchMove(event) {
+  if (cbzPinchState && event.touches && event.touches.length >= 2) {
+    if (event.cancelable) {
+      event.preventDefault();
+    }
+    const viewer = document.getElementById('viewer');
+    if (!viewer) return;
+    const rect = viewer.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const t0 = event.touches[0];
+    const t1 = event.touches[1];
+    const dist = Math.max(1, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+    const midX = (t0.clientX + t1.clientX) / 2;
+    const midY = (t0.clientY + t1.clientY) / 2;
+    const newScale = Math.max(
+      CBZ_ZOOM_MIN,
+      Math.min(CBZ_ZOOM_MAX, cbzPinchState.startScale * (dist / cbzPinchState.startDist))
+    );
+    const ratio = newScale / cbzPinchState.startScale;
+    const rawTx = (midX - cx) - ratio * ((cbzPinchState.startMidX - cx) - cbzPinchState.startTx);
+    const rawTy = (midY - cy) - ratio * ((cbzPinchState.startMidY - cy) - cbzPinchState.startTy);
+    const clamped = clampCbzZoomOffset(rawTx, rawTy, newScale);
+    cbzZoomScale = newScale;
+    cbzZoomTx = clamped.tx;
+    cbzZoomTy = clamped.ty;
+    document.getElementById('reader-view')?.classList.toggle('cbz-zoomed', isCbzZoomed());
+    applyCbzPanTransform(false);
+    return;
+  }
+
+  if (cbzZoomPanState && event.touches && event.touches.length === 1 && isCbzZoomed()) {
+    const touch = event.touches[0];
+    const dx = touch.clientX - cbzZoomPanState.startX;
+    const dy = touch.clientY - cbzZoomPanState.startY;
+    if (!cbzZoomPanState.moved && Math.hypot(dx, dy) >= 6) {
+      cbzZoomPanState.moved = true;
+      cbzLastTap = null;
+      hideControls();
+    }
+    if (cbzZoomPanState.moved) {
+      if (event.cancelable) {
+        event.preventDefault();
+      }
+      const clamped = clampCbzZoomOffset(cbzZoomPanState.startTx + dx, cbzZoomPanState.startTy + dy);
+      cbzZoomTx = clamped.tx;
+      cbzZoomTy = clamped.ty;
+      applyCbzPanTransform(false);
+    }
+    return;
+  }
+
   if (!touchDragState || touchDragState.rejected) return;
   if (!event.touches || event.touches.length !== 1) {
     if (touchDragState.locked) {
@@ -588,6 +789,13 @@ function handleContentTouchMove(event) {
 
 function handleContentTouchCancel() {
   touchStartPos = null;
+  if (cbzPinchState) {
+    cbzPinchState = null;
+    if (cbzZoomScale < CBZ_ZOOM_SNAP_THRESHOLD) {
+      snapCbzZoomToOne({ animate: true, pickNearestStop: true });
+    }
+  }
+  cbzZoomPanState = null;
   if (touchDragState && touchDragState.locked) {
     snapViewerBack();
   }
@@ -596,6 +804,39 @@ function handleContentTouchCancel() {
 
 async function handleContentTouchEnd(event, iframeElement = null) {
   markTouchInteraction();
+  if (cbzPinchState) {
+    const remaining = event.touches ? event.touches.length : 0;
+    if (remaining >= 2) {
+      startCbzPinchFromTouches(event.touches[0], event.touches[1]);
+      return;
+    }
+    cbzPinchState = null;
+    touchStartPos = null;
+    if (cbzZoomScale < CBZ_ZOOM_SNAP_THRESHOLD) {
+      snapCbzZoomToOne({ animate: true, pickNearestStop: true });
+      cbzZoomPanState = null;
+    } else if (remaining === 1) {
+      const rem = event.touches[0];
+      cbzZoomPanState = {
+        startX: rem.clientX,
+        startY: rem.clientY,
+        startTx: cbzZoomTx,
+        startTy: cbzZoomTy,
+        moved: true
+      };
+    }
+    return;
+  }
+
+  if (cbzZoomPanState) {
+    const panState = cbzZoomPanState;
+    cbzZoomPanState = null;
+    if (panState.moved) {
+      touchStartPos = null;
+      return;
+    }
+  }
+
   const dragState = touchDragState;
   touchDragState = null;
 
@@ -702,6 +943,7 @@ async function handleContentTouchEnd(event, iframeElement = null) {
   }
 
   if (touchY <= screenHeight * TOP_CONTROL_TOUCH_RATIO) {
+    cbzLastTap = null;
     if (event.cancelable) {
       event.preventDefault();
     }
@@ -711,14 +953,36 @@ async function handleContentTouchEnd(event, iframeElement = null) {
       armControlsTouchGuard();
     }
   } else if (readerView.classList.contains('controls-visible')) {
+    cbzLastTap = null;
     if (event.cancelable) {
       event.preventDefault();
     }
     hideControls();
+  } else if (currentBookType === 'cbz' && !iframeElement) {
+    const now = Date.now();
+    if (cbzLastTap &&
+        (now - cbzLastTap.time) <= CBZ_DOUBLE_TAP_MS &&
+        Math.hypot(touch.clientX - cbzLastTap.x, touch.clientY - cbzLastTap.y) <= CBZ_DOUBLE_TAP_DIST) {
+      cbzLastTap = null;
+      if (event.cancelable) {
+        event.preventDefault();
+      }
+      if (isCbzZoomed()) {
+        snapCbzZoomToOne({ animate: true, pickNearestStop: true });
+      } else {
+        setCbzZoomAtPoint(CBZ_DOUBLE_TAP_SCALE, touch.clientX, touch.clientY, true);
+      }
+    } else {
+      cbzLastTap = { time: now, x: touch.clientX, y: touch.clientY };
+    }
   }
 }
 
 function handleContentMouseClick(event) {
+  if (cbzSuppressNextMouseClick) {
+    cbzSuppressNextMouseClick = false;
+    return;
+  }
   if (isSyntheticMouseEvent(event)) {
     return;
   }
@@ -1526,6 +1790,57 @@ window.addEventListener('load', async () => {
   viewer.addEventListener('touchend', (event) => handleContentTouchEnd(event));
   viewer.addEventListener('touchcancel', handleContentTouchCancel);
   viewer.addEventListener('click', handleContentMouseClick);
+  viewer.addEventListener('wheel', (event) => {
+    if (currentBookType !== 'cbz' || !hasActiveReaderBook() || isReaderMenuOpen()) return;
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    hideControls();
+    const factor = Math.exp(-event.deltaY * 0.005);
+    const nextScale = cbzZoomScale * factor;
+    if (nextScale < CBZ_ZOOM_SNAP_THRESHOLD && factor < 1) {
+      snapCbzZoomToOne({ animate: false, pickNearestStop: true });
+    } else {
+      setCbzZoomAtPoint(nextScale, event.clientX, event.clientY, false);
+    }
+  }, { passive: false });
+  viewer.addEventListener('mousedown', (event) => {
+    if (event.button !== 0 || !isCbzZoomed() || isReaderMenuOpen() || isInteractiveTarget(event.target)) {
+      return;
+    }
+    event.preventDefault();
+    cbzMousePanState = {
+      startX: event.clientX,
+      startY: event.clientY,
+      startTx: cbzZoomTx,
+      startTy: cbzZoomTy,
+      moved: false
+    };
+  });
+  window.addEventListener('mousemove', (event) => {
+    if (!cbzMousePanState || !isCbzZoomed()) return;
+    const dx = event.clientX - cbzMousePanState.startX;
+    const dy = event.clientY - cbzMousePanState.startY;
+    if (!cbzMousePanState.moved && Math.hypot(dx, dy) >= 5) {
+      cbzMousePanState.moved = true;
+      document.getElementById('reader-view')?.classList.add('cbz-dragging');
+      hideControls();
+    }
+    if (cbzMousePanState.moved) {
+      const clamped = clampCbzZoomOffset(cbzMousePanState.startTx + dx, cbzMousePanState.startTy + dy);
+      cbzZoomTx = clamped.tx;
+      cbzZoomTy = clamped.ty;
+      applyCbzPanTransform(false);
+    }
+  });
+  window.addEventListener('mouseup', () => {
+    if (!cbzMousePanState) return;
+    if (cbzMousePanState.moved) {
+      cbzSuppressNextMouseClick = true;
+      setTimeout(() => { cbzSuppressNextMouseClick = false; }, 100);
+    }
+    cbzMousePanState = null;
+    document.getElementById('reader-view')?.classList.remove('cbz-dragging');
+  });
 
   const readerControls = document.getElementById('reader-controls');
   readerControls.addEventListener('mouseenter', () => {
@@ -2451,6 +2766,9 @@ async function closeReader({ returnToLibrary = true } = {}) {
   isNavigating = false;
   cbzPanOffsets = [0];
   cbzPanIndex = 0;
+  cbzStageBaseWidth = 0;
+  cbzStageBaseHeight = 0;
+  resetCbzZoomState();
   resetViewerTransform();
   hideEndOfBookOverlay();
 
@@ -2996,6 +3314,9 @@ async function toggleDirection() {
   updateCbzFitModeButton();
   cbzPanOffsets = [0];
   cbzPanIndex = 0;
+  cbzStageBaseWidth = 0;
+  cbzStageBaseHeight = 0;
+  resetCbzZoomState();
 
   // Save the new direction to metadata
   const transaction = db.transaction([STORE_METADATA_NAME], 'readwrite');
@@ -4909,6 +5230,10 @@ async function prevEpubPage() {
 
 async function nextCbzPage() {
   if (isEndOfBookOverlayOpen()) return;
+  const wasZoomed = isCbzZoomed();
+  if (wasZoomed) {
+    resetCbzZoomState();
+  }
   if (canPanCbzWithinPage(true)) {
     panCbzToStop(cbzPanIndex + 1, true);
     return;
@@ -4922,17 +5247,29 @@ async function nextCbzPage() {
       pendingPageSlideDir = null;
     }
   } else {
+    if (wasZoomed) {
+      applyCbzPanTransform(true);
+    }
     await saveLastLocation(true); // Mark as finished
     await showEndOfBookOverlay();
   }
 }
 
 async function prevCbzPage() {
+  const wasZoomed = isCbzZoomed();
+  if (wasZoomed) {
+    resetCbzZoomState();
+  }
   if (canPanCbzWithinPage(false)) {
     panCbzToStop(cbzPanIndex - 1, true);
     return;
   }
-  if (currentComicPage <= 0) return;
+  if (currentComicPage <= 0) {
+    if (wasZoomed) {
+      applyCbzPanTransform(true);
+    }
+    return;
+  }
   pendingPageSlideDir = getPageSlideDirection(false);
   try {
     await displayComicPage(currentComicPage - 1, true, { initialPan: 'end' });
@@ -5067,6 +5404,11 @@ async function handleCbzKeyPress(event) {
   case 'h':
     toggleCbzFitMode();
     break;
+  case '0':
+    if (isCbzZoomed()) {
+      snapCbzZoomToOne({ animate: true, pickNearestStop: true });
+    }
+    break;
   case 'm':
     toggleBookmarksOverlay();
     break;
@@ -5109,6 +5451,7 @@ function generateHelpContent(bookType) {
       { key: 'Alt+← / Alt+→', description: 'Jump back / forward' },
       { key: 's', description: 'Cycle spread layout (paired / solo center / left / right)' },
       { key: 'h', description: 'Toggle fit-to-height horizontal pan mode' },
+      { key: '0', description: 'Reset zoom' },
       { key: 'm', description: 'Toggle Bookmarks' },
       { key: 'b', description: 'Add bookmark' },
       { key: 'B', description: 'Remove bookmark(s) on current screen' },
@@ -8331,6 +8674,9 @@ async function openComicBook(bookRecord, metadata) {
   updateCbzFitModeButton();
   cbzPanOffsets = [0];
   cbzPanIndex = 0;
+  cbzStageBaseWidth = 0;
+  cbzStageBaseHeight = 0;
+  resetCbzZoomState();
 
   const slider = document.getElementById('progress-slider');
   const currentLabel = document.getElementById('progress-current-label');
@@ -8615,6 +8961,10 @@ async function displayComicPage(pageNumber, alignToSpread = false, { initialPan 
     }
 
     const stageWidth = totalWidth * scale;
+    const stageHeight = maxHeight * scale;
+    cbzStageBaseWidth = stageWidth;
+    cbzStageBaseHeight = stageHeight;
+    resetCbzZoomState();
     cbzPanOffsets = currentCbzFitMode === 'height'
       ? computeCbzPanOffsets(stageWidth, viewerWidth, currentBookDirection)
       : [0];
